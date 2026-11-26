@@ -11,6 +11,7 @@ export class RoomRegistry {
 	private previewSockets: Map<string, Set<string>> = new Map();
 	private raisedHands: Record<string, Record<string, string>> = {};
 	private hostOnlyChat: Record<string, boolean> = {};
+	private participantSockets: Map<string, Map<string, string>> = new Map();
 
 	constructor(io: Server<ClientToServerEvents, ServerToClientEvents>) {
 		this.io = io;
@@ -22,6 +23,16 @@ export class RoomRegistry {
 		this.fullAccessSockets.set(roomId, set);
 	}
 
+	bindParticipantSocket(roomId: string, participantId: string, socketId: string): void {
+		const bindings = this.participantSockets.get(roomId) ?? new Map<string, string>();
+		bindings.set(participantId, socketId);
+		this.participantSockets.set(roomId, bindings);
+	}
+
+	isCurrentParticipantSocket(roomId: string, participantId: string, socketId: string): boolean {
+		return this.participantSockets.get(roomId)?.get(participantId) === socketId;
+	}
+
 	addPreviewSocket(roomId: string, socketId: string): void {
 		const set = this.previewSockets.get(roomId) ?? new Set<string>();
 		set.add(socketId);
@@ -31,6 +42,12 @@ export class RoomRegistry {
 	removeSocket(roomId: string, socketId: string): void {
 		this.fullAccessSockets.get(roomId)?.delete(socketId);
 		this.previewSockets.get(roomId)?.delete(socketId);
+		const bindings = this.participantSockets.get(roomId);
+		if (bindings) {
+			for (const [participantId, boundSocketId] of bindings) {
+				if (boundSocketId === socketId) bindings.delete(participantId);
+			}
+		}
 	}
 
 	setRaisedHand(roomId: string, peerId: string, isoTimestamp: string): void {
@@ -69,6 +86,7 @@ export class RoomRegistry {
 		this.previewSockets.delete(roomId);
 		delete this.raisedHands[roomId];
 		delete this.hostOnlyChat[roomId];
+		this.participantSockets.delete(roomId);
 	}
 
 	emitToFullAccessParticipants(

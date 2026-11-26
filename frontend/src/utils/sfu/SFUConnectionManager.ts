@@ -156,35 +156,7 @@ export class SFUConnectionManager {
 	async setupExistingParticipants(): Promise<void> {
 		try {
 			this.initialSyncInProgress = true;
-
-			const participants = await this.sfuClient.getRoomParticipants();
-			const currentUserId = this.getCurrentUserId();
-
-			const normalized = (participants || [])
-				.map((p: Record<string, unknown>) => {
-					const info = (p.info || {}) as Record<string, unknown>;
-					return {
-						participantId: (p.user_id ?? p.id) as string,
-						user_id: (p.user_id ?? p.id) as string,
-						user_name: (info.name ??
-							info.user_name ??
-							p.user_id ??
-							"") as string,
-						avatar: (info.avatar ?? null) as string | null,
-						audio_enabled:
-							typeof info.audio_enabled === "boolean"
-								? info.audio_enabled
-								: false,
-						video_enabled:
-							typeof info.video_enabled === "boolean"
-								? info.video_enabled
-								: false,
-						is_guest: (info.is_guest as boolean) || false,
-					};
-				})
-				.filter((p) => p.user_id !== currentUserId);
-
-			this.participantManager.syncParticipants(normalized);
+			await this.syncParticipantsFromServer();
 
 			await this.requestExistingProducers();
 			await this.flushBufferedProducers();
@@ -195,6 +167,38 @@ export class SFUConnectionManager {
 			this.initialSyncInProgress = false;
 			throw error;
 		}
+	}
+
+	private async syncParticipantsFromServer(): Promise<void> {
+		const participants = await this.sfuClient.getRoomParticipants();
+		const currentUserId = this.getCurrentUserId();
+		const normalized = (participants || [])
+			.map((p: Record<string, unknown>) => {
+				const info = (p.info || {}) as Record<string, unknown>;
+				return {
+					participantId: (p.user_id ?? p.id) as string,
+					user_id: (p.user_id ?? p.id) as string,
+					user_name: (info.name ??
+						info.user_name ??
+						p.user_id ??
+						"") as string,
+					avatar: (info.avatar ?? null) as string | null,
+					audio_enabled:
+						typeof info.audio_enabled === "boolean"
+							? info.audio_enabled
+							: false,
+					video_enabled:
+						typeof info.video_enabled === "boolean"
+							? info.video_enabled
+							: false,
+					is_guest: (info.is_guest as boolean) || false,
+				};
+			})
+			.filter((p) => p.user_id !== currentUserId);
+
+		// syncParticipants removes local entries missing from the authoritative
+		// server snapshot, which clears stale tiles after a socket reconnect.
+		this.participantManager.syncParticipants(normalized);
 	}
 
 	async requestExistingProducers(): Promise<unknown[] | null> {
@@ -356,6 +360,9 @@ export class SFUConnectionManager {
 	private setupSFUEventHandlers(): void {
 		this.sfuClient.on("reconnect", () => {
 			this.recoveryManager.recoverTransportIce("socket_reconnect");
+			void this.syncParticipantsFromServer().catch((error) => {
+				console.warn("Failed to resync participants after socket reconnect:", error);
+			});
 		});
 
 		this.sfuClient.on("participant_joined", (data: ParticipantData) => {

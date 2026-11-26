@@ -8,7 +8,7 @@
 				@click="$emit('approve-all')"
 				class="text-xs font-medium "
 			>
-				Admit all
+				Cho phép tất cả
 			</Button>
 		</div>
 		<div
@@ -21,21 +21,21 @@
 				<img
 					v-if="lobbyUser.avatar"
 					:src="lobbyUser.avatar"
-					:alt="lobbyUser.name || lobbyUser.userId || 'Guest'"
+					:alt="lobbyUser.name || lobbyUser.userId || 'Khách'"
 					class="w-9 h-9 rounded-full object-cover"
 				/>
 				<div
 					v-else
 					class="w-9 h-9 rounded-full bg-surface-gray-3 flex items-center justify-center text-sm font-medium text-ink-gray-7"
 				>
-					{{ getInitials(lobbyUser.name || lobbyUser.userId || 'Guest') }}
+					{{ getInitials(lobbyUser.name || lobbyUser.userId || 'Khách') }}
 				</div>
 				<div class="flex items-center gap-2">
 					<div class="text-sm font-medium text-ink-gray-8 truncate max-w-40">
-						{{ lobbyUser.name || lobbyUser.userId || 'Guest' }}
+						{{ lobbyUser.name || lobbyUser.userId || 'Khách' }}
 					</div>
 					<Badge v-if="lobbyUser.isGuest" size="sm">
-						Guest
+						Khách
 					</Badge>
 				</div>
 			</div>

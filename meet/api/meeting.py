@@ -1151,6 +1151,37 @@ def reject_join_request(meeting_id: str, user_id: str, guest_id: str | None = No
 
 
 @frappe.whitelist(allow_guest=True)
+def cancel_join_request(meeting_id: str, guest_id: str | None = None) -> dict:
+	"""Remove the caller's own pending request from the waiting room."""
+	meeting: SaeMeeting = frappe.get_doc("Sae Meeting", meeting_id)
+	caller = _get_meeting_caller(meeting, guest_id)
+	if not caller:
+		frappe.throw(_("Access denied"), frappe.PermissionError)
+
+	if caller not in meeting.get_waiting_room():
+		return {"meeting_id": meeting_id, "user_id": caller, "removed": False}
+
+	meeting.remove_from_waiting_room(caller)
+	meeting.save(ignore_permissions=True)
+	message = {"meeting": meeting.name, "user": caller}
+	frappe.publish_realtime(
+		"meeting_join_cancelled",
+		message=message,
+		room=f"meeting:{meeting.name}:hosts",
+		after_commit=True,
+	)
+	frappe.publish_realtime(
+		"meeting_waiting_room_updated",
+		doctype=meeting.doctype,
+		docname=meeting.name,
+		message={"meeting": meeting.name, "waiting_count": len(meeting.get_waiting_room())},
+		room=f"meeting:{meeting.name}",
+		after_commit=True,
+	)
+	return {"meeting_id": meeting_id, "user_id": caller, "removed": True}
+
+
+@frappe.whitelist(allow_guest=True)
 def ban_meeting_participant(meeting_id: str, user_id: str, guest_id: str | None = None) -> dict:
 	"""Prevent a removed meeting participant from rejoining."""
 	meeting: SaeMeeting = frappe.get_doc("Sae Meeting", meeting_id)

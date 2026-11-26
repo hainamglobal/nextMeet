@@ -42,6 +42,7 @@ export function registerRoomJoinHandlers(deps: HandlerDeps) {
 
 			if (socket.scope === 'full') {
 				deps.registry.addFullAccessSocket(scopedRoomId, socket.id);
+				deps.registry.bindParticipantSocket(scopedRoomId, participantId, socket.id);
 				deps.mediasoup.addPeer(scopedRoomId, participantId, userData);
 				void publishPresence(
 					deps.mediasoup,
@@ -126,6 +127,12 @@ export function registerRoomJoinHandlers(deps: HandlerDeps) {
 			const participantId = socket.participantId;
 			if (roomId && participantId) {
 				try {
+					// A delayed disconnect from an older connection must not remove a
+					// peer that has already reconnected with the same participant id.
+					if (!deps.registry.isCurrentParticipantSocket(roomId, participantId, socket.id)) {
+						deps.registry.removeSocket(roomId, socket.id);
+						return;
+					}
 					await deps.mediasoup.removePeer(roomId, participantId);
 					void publishPresence(
 						deps.mediasoup,

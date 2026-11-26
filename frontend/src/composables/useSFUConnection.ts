@@ -646,6 +646,12 @@ export function useSFUConnection(deps: {
 		}
 	};
 
+	const handleMeetingJoinCancelled = (data: Record<string, unknown>) => {
+		if (data.meeting === meetingId && data.user) {
+			lobbyStore.removeLobbyUser(data.user as string);
+		}
+	};
+
 	const syncSignedInJoinStatus = async () => {
 		try {
 			const result = (await frappeRequest({
@@ -683,6 +689,7 @@ export function useSFUConnection(deps: {
 		socket.on("meeting_join_rejected", handleMeetingJoinRejected);
 		socket.on("meeting_user_approved", handleMeetingUserApproved);
 		socket.on("meeting_user_rejected", handleMeetingUserRejected);
+		socket.on("meeting_join_cancelled", handleMeetingJoinCancelled);
 
 		const guestId =
 			connectionState.guestId || sessionStorage.getItem("guest_id");
@@ -722,6 +729,7 @@ export function useSFUConnection(deps: {
 		socket.off("meeting_join_rejected", handleMeetingJoinRejected);
 		socket.off("meeting_user_approved", handleMeetingUserApproved);
 		socket.off("meeting_user_rejected", handleMeetingUserRejected);
+		socket.off("meeting_join_cancelled", handleMeetingJoinCancelled);
 	};
 
 	const handleGuestJoinResult = async (

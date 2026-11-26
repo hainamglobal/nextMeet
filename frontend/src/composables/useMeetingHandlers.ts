@@ -133,7 +133,20 @@ export function useMeetingHandlers(deps: MeetingHandlersDeps) {
 		);
 	};
 
-	const leaveWaitingRoom = () => {
+	const leaveWaitingRoom = async () => {
+		try {
+			const guestId =
+				deps.connectionState.guestId || sessionStorage.getItem("guest_id");
+			await frappeRequest({
+				url: "meet.api.meeting.cancel_join_request",
+				params: {
+					meeting_id: deps.meetingId,
+					...(guestId ? { guest_id: guestId } : {}),
+				},
+			});
+		} catch (error) {
+			console.warn("Failed to cancel waiting room request:", error);
+		}
 		deps.lobbyStore.isWaitingForApproval = false;
 		deps.lobbyStore.isJoinRequestRejected = false;
 		deps.router.push({ name: "Home" });

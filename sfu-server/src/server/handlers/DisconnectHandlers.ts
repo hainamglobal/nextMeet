@@ -21,6 +21,13 @@ export function registerDisconnectHandlers(deps: HandlerDeps) {
 
 			if (roomId && participantId) {
 				try {
+					if (
+						socket.scope === 'full' &&
+						!deps.registry.isCurrentParticipantSocket(roomId, participantId, socket.id)
+					) {
+						deps.registry.removeSocket(roomId, socket.id);
+						return;
+					}
 					deps.registry.removeSocket(roomId, socket.id);
 
 					if (socket.scope === 'full') {
