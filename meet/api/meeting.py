@@ -1164,12 +1164,38 @@ def cancel_join_request(meeting_id: str, guest_id: str | None = None) -> dict:
 	meeting.remove_from_waiting_room(caller)
 	meeting.save(ignore_permissions=True)
 	message = {"meeting": meeting.name, "user": caller}
+
+	# Broadcast to custom hosts room (socket.io room)
 	frappe.publish_realtime(
 		"meeting_join_cancelled",
 		message=message,
 		room=f"meeting:{meeting.name}:hosts",
 		after_commit=True,
 	)
+
+	# Also broadcast per-user to each authorized user (mirrors approve/reject pattern)
+	authorized_users = set([meeting.owner, *meeting.get_co_hosts()])
+	if meeting.created_by_email:
+		authorized_users.add(meeting.created_by_email.strip().lower())
+
+	for authorized_user in authorized_users:
+		frappe.publish_realtime(
+			"meeting_join_cancelled",
+			user=authorized_user,
+			message=message,
+			after_commit=True,
+		)
+
+	# Broadcast to active guest host sessions
+	for member_id in meeting.get_members():
+		if member_id.startswith("guest_") and meeting.is_host_or_cohost(member_id):
+			frappe.publish_realtime(
+				"meeting_join_cancelled",
+				message=message,
+				room=f"guest:{member_id}",
+				after_commit=True,
+			)
+
 	frappe.publish_realtime(
 		"meeting_waiting_room_updated",
 		doctype=meeting.doctype,

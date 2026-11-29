@@ -858,7 +858,38 @@ export function useSFUConnection(deps: {
 		}
 	};
 
+	const cancelPendingJoinRequest = () => {
+		// Cancel any pending join request when leaving the page (implicit leave)
+		if (!lobbyStore.isWaitingForApproval) return;
+		const guestId =
+			connectionState.guestId || sessionStorage.getItem("guest_id");
+		const params: Record<string, string> = { meeting_id: meetingId };
+		if (guestId) params.guest_id = guestId;
+		// Use sendBeacon for reliability during page unload; fall back to fetch
+		const url = `/api/method/meet.api.meeting.cancel_join_request`;
+		const body = new URLSearchParams(params);
+		if (typeof navigator !== "undefined" && navigator.sendBeacon) {
+			navigator.sendBeacon(url, body);
+		} else {
+			frappeRequest({ url: `meet.api.meeting.cancel_join_request`, params }).catch(
+				() => {},
+			);
+		}
+	};
+
+	const handleBeforeUnload = () => {
+		cancelPendingJoinRequest();
+	};
+
+	if (typeof window !== "undefined") {
+		window.addEventListener("beforeunload", handleBeforeUnload);
+	}
+
 	onUnmounted(async () => {
+		if (typeof window !== "undefined") {
+			window.removeEventListener("beforeunload", handleBeforeUnload);
+		}
+
 		if (activeSpeakerTimeout.value) {
 			clearTimeout(activeSpeakerTimeout.value);
 			activeSpeakerTimeout.value = null;
@@ -867,6 +898,10 @@ export function useSFUConnection(deps: {
 			clearTimeout(stabilityCheckTimeout);
 			stabilityCheckTimeout = null;
 		}
+
+		// Cancel any still-pending join request (e.g. user navigated away without
+		// clicking the "Leave waiting room" button)
+		cancelPendingJoinRequest();
 
 		stopGuestApprovalListener();
 		removeFrappeRealtimeEventListeners();

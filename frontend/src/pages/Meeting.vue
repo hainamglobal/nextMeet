@@ -60,6 +60,57 @@
 			</div>
 		</div>
 
+		<!-- Rejected state -->
+		<div v-else-if="isRejected" class="flex-1 flex flex-col bg-gray-50">
+			<div class="bg-gray-50 px-6 pt-4 flex-shrink-0">
+				<div class="flex items-center gap-2 cursor-pointer" @click="$router.push('/')">
+					<FrappeMeetingLogo class="h-8" />
+					<h4 class="text-gray-900 text-base font-semibold">nextMeet</h4>
+				</div>
+			</div>
+			<div class="flex-1 flex items-center justify-center p-6">
+				<div class="w-full max-w-lg text-center space-y-5">
+					<div class="w-20 h-20 mx-auto rounded-full flex items-center justify-center bg-red-100">
+						<lucide-x-circle class="w-10 h-10 text-red-600" />
+					</div>
+					<div>
+						<h2 class="text-2xl font-semibold text-gray-900 leading-snug">
+							Ai đó trong cuộc họp đã từ chối yêu cầu tham gia của bạn
+						</h2>
+					</div>
+					<div class="flex flex-col gap-3 max-w-xs mx-auto pt-2">
+						<Button
+							variant="solid"
+							size="lg"
+							class="w-full"
+							@click="goHome"
+						>
+							Quay lại trang chủ
+						</Button>
+						<Button
+							variant="outline"
+							size="lg"
+							class="w-full"
+							@click="tryJoinAgain"
+						>
+							Thử lại
+						</Button>
+					</div>
+					<div class="mt-4 rounded-xl border border-gray-200 bg-white px-6 py-4 text-left max-w-sm mx-auto">
+						<div class="flex items-start gap-3">
+							<div class="mt-0.5 flex-shrink-0 w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center">
+								<lucide-shield class="w-4 h-4 text-blue-600" />
+							</div>
+							<div>
+								<p class="text-sm font-medium text-gray-800">Cuộc họp của bạn được bảo vệ an toàn</p>
+								<p class="mt-0.5 text-xs text-gray-500">Không ai có thể tham gia cuộc họp trừ phi chủ phòng mời hoặc cho phép.</p>
+							</div>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+
 		<!-- Meeting ended state -->
 		<div v-else-if="callEnded" class="relative flex-1 overflow-hidden px-5 sm:px-8" style="background-color: #f7f8fa; color: #17202a">
 			<header class="absolute inset-x-0 top-0 flex h-16 items-center justify-between border-b px-5 sm:px-8" style="background-color: #ffffff; border-color: #e5e7eb">
@@ -573,6 +624,7 @@ const isInLobby = computed(() => lobbyStore.isInLobby || false);
 const isWaitingForApproval = computed(
 	() => lobbyStore.isWaitingForApproval || false,
 );
+const isRejected = computed(() => lobbyStore.isJoinRequestRejected || false);
 const isCheckingMeeting = ref(true);
 const meetingNotFound = ref(false);
 const meetingErrorMessage = ref("");
@@ -645,8 +697,7 @@ const showPreview = computed(() => {
 		return false;
 	}
 	const inPreview = connectionState.isInPreview;
-	const joinRequestRejected = lobbyStore.isJoinRequestRejected;
-	return inPreview || joinRequestRejected;
+	return inPreview;
 });
 
 const isPeopleOpen = ref(false);
