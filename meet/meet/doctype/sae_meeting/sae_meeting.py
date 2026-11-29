@@ -524,6 +524,16 @@ class SaeMeeting(Document):
 		if target_user not in self.get_members():
 			frappe.throw(_("User is not currently in the meeting"))
 
+	def remove_member(self, user: str, reason: str = "left"):
+		"""Remove a user from meeting members immediately.
+
+		Args:
+			user: User to remove
+			reason: "left" (intentional) or "disconnected" (network issue)
+		"""
+		self.members = [row for row in self.members if row.user != user]
+		return {"meeting_id": self.name, "user": user, "removed": True, "reason": reason}
+
 	def promote_to_cohost(self, user: str, target_user: str) -> dict:
 		"""Promote a user to co-host during an active meeting (host only)"""
 		self.validate_can_promote_to_cohost(user, target_user)

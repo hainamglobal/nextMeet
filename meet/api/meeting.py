@@ -1194,6 +1194,64 @@ def ban_meeting_participant(meeting_id: str, user_id: str, guest_id: str | None 
 
 
 @frappe.whitelist(allow_guest=True)
+def participant_leave_meeting(meeting_id: str, user_id: str | None = None, guest_id: str | None = None, reason: str = "left") -> dict:
+	"""Handle participant leaving meeting.
+
+	Args:
+		meeting_id: Meeting ID
+		user_id: User leaving (optional, defaults to current session user)
+		guest_id: Guest session ID (for guest users)
+		reason: "left" (intentional leave) or "disconnected" (network issue)
+
+	Returns:
+		{"removed": True, "meeting_id": ..., "user_id": ..., "reason": ...}
+	"""
+	meeting: SaeMeeting = frappe.get_doc("Sae Meeting", meeting_id)
+
+	# Determine who is leaving
+	if user_id:
+		# Admin or host removing someone
+		caller = _get_meeting_caller(meeting, guest_id)
+		if not caller or not meeting.is_host_or_cohost(caller):
+			frappe.throw(_("Only hosts and co-hosts can remove participants"), frappe.PermissionError)
+		leaving_user = user_id
+	else:
+		# User leaving themselves
+		leaving_user = _get_meeting_caller(meeting, guest_id)
+		if not leaving_user:
+			frappe.throw(_("Access denied"), frappe.PermissionError)
+
+	# Validate reason
+	if reason not in ("left", "disconnected"):
+		reason = "left"
+
+	# Remove from members immediately
+	if leaving_user in meeting.get_members():
+		meeting.remove_member(leaving_user, reason=reason)
+		meeting.save(ignore_permissions=True)
+
+	# Publish realtime event to meeting room
+	frappe.publish_realtime(
+		"meet_participant_left",
+		{
+			"meeting_id": meeting_id,
+			"user_id": leaving_user,
+			"reason": reason,
+			"timestamp": frappe.utils.now_datetime().isoformat(),
+		},
+		room=f"meeting:{meeting_id}",
+		after_commit=True,
+	)
+
+	return {
+		"meeting_id": meeting_id,
+		"user_id": leaving_user,
+		"removed": True,
+		"reason": reason,
+	}
+
+
+@frappe.whitelist(allow_guest=True)
 def get_waiting_room(meeting_id: str, guest_id: str | None = None) -> dict:
 	"""Get list of users waiting for approval"""
 	meeting: SaeMeeting = frappe.get_doc("Sae Meeting", meeting_id)
