@@ -359,10 +359,23 @@ export class SFUConnectionManager {
 
 	private setupSFUEventHandlers(): void {
 		this.sfuClient.on("reconnect", () => {
+			console.log("Socket reconnected, syncing participants and transport...");
+			// Mark that we're in a reconnect state to prevent stale events from being processed
+			this.initialSyncInProgress = true;
+
 			this.recoveryManager.recoverTransportIce("socket_reconnect");
-			void this.syncParticipantsFromServer().catch((error) => {
-				console.warn("Failed to resync participants after socket reconnect:", error);
-			});
+			void this.syncParticipantsFromServer()
+				.then(() => {
+					console.log("Participant sync completed after reconnect");
+					// Now flush any buffered producer events that may have arrived during sync
+					void this.flushBufferedProducers();
+				})
+				.catch((error) => {
+					console.warn("Failed to resync participants after socket reconnect:", error);
+				})
+				.finally(() => {
+					this.initialSyncInProgress = false;
+				});
 		});
 
 		this.sfuClient.on("participant_joined", (data: ParticipantData) => {
@@ -375,6 +388,18 @@ export class SFUConnectionManager {
 		});
 
 		this.sfuClient.on("participant_left", (data: ParticipantData) => {
+			// During initial sync/reconnect, ignore participant_left events.
+			// The authoritative server state is being synced via syncParticipantsFromServer.
+			// Stale disconnect events from before the reconnect should not remove participants
+			// that are actually still in the room.
+			if (this.initialSyncInProgress) {
+				console.debug(
+					"Ignoring participant_left event during sync: %s",
+					data.participantId,
+				);
+				return;
+			}
+
 			const d = data as ParticipantData;
 			this.participantManager.removeParticipant(d.participantId || "");
 		});
@@ -382,6 +407,17 @@ export class SFUConnectionManager {
 		this.sfuClient.on("producer_created", async (data: unknown) => {
 			const d = data as SFUProducerEvent;
 			if (d.participantId === this.getCurrentUserId()) return;
+
+			// Reject producer events for participants not in our current participant list.
+			// This prevents stale producer_created events from before disconnection from
+			// creating consumers for participants that are no longer in the room.
+			if (!this.participantManager.hasParticipant(d.participantId)) {
+				console.warn(
+					"Ignoring producer_created event for unknown participant: %s",
+					d.participantId,
+				);
+				return;
+			}
 
 			if (
 				this.initialSyncInProgress ||

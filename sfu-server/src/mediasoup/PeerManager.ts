@@ -9,12 +9,36 @@ export class PeerManager {
 
 		if (room.peers.has(peerId)) {
 			loggers.peerManager.warn(
-				'Peer %s already exists in room %s, updating info',
+				'Peer %s already exists in room %s. This may be a reconnection. Cleaning up old peer state.',
 				peerId,
 				room.id,
 			);
 			const existingPeer = room.peers.get(peerId)!;
+
+			// For reconnection scenario: clean up old transports, producers, and consumers
+			// but keep the peer entry to avoid stale state from propagating to clients
+			for (const transport of existingPeer.transports.values()) {
+				try {
+					transport.close();
+				} catch (error) {
+					loggers.peerManager.warn(
+						'Error closing old transport during reconnect: %s',
+						(error as Error).message,
+					);
+				}
+			}
+			existingPeer.transports.clear();
+			existingPeer.producers.clear();
+			existingPeer.consumers.clear();
+
+			// Update peer info and refresh the join timestamp
 			existingPeer.info = { ...existingPeer.info, ...peerInfo };
+			existingPeer.joined = new Date();
+
+			loggers.peerManager.info(
+				'Reconnection: Cleaned up old peer state for %s and refreshed join timestamp',
+				peerId,
+			);
 			return existingPeer;
 		}
 
