@@ -28,19 +28,25 @@ export const useParticipantStore = defineStore("participant", () => {
 		const userId = participant.user_id as string;
 		if (!userId) return;
 
+		// Create new object to trigger Vue reactivity
+		const newParticipants = { ...participants.value };
+
 		// Check for duplicates when re-adding a participant
-		if (participants.value[userId]) {
+		if (newParticipants[userId]) {
 			console.warn(
 				`Participant ${userId} already exists in store, updating instead`,
 			);
-			participants.value[userId] = { ...participants.value[userId], ...participant };
+			newParticipants[userId] = { ...newParticipants[userId], ...participant };
 		} else {
-			participants.value[userId] = participant;
+			newParticipants[userId] = participant;
 		}
+
+		participants.value = newParticipants;
+		console.log(`Participant ${userId} added/updated in store`);
 	}
 
 	function removeParticipant(participantId: string) {
-		delete participants.value[participantId];
+		// Clean up video element and audio tracks
 		const videoEl = remoteVideos.value[participantId];
 		const srcObj = (videoEl as HTMLVideoElement)?.srcObject;
 		if (srcObj instanceof MediaStream) {
@@ -49,7 +55,18 @@ export const useParticipantStore = defineStore("participant", () => {
 			}
 			(videoEl as HTMLVideoElement).srcObject = null;
 		}
-		delete remoteVideos.value[participantId];
+
+		// Use new object for reactivity - for remoteVideos
+		const newRemoteVideos = { ...remoteVideos.value };
+		delete newRemoteVideos[participantId];
+		remoteVideos.value = newRemoteVideos;
+
+		// Use new object for reactivity - for participants
+		const newParticipants = { ...participants.value };
+		delete newParticipants[participantId];
+		participants.value = newParticipants;
+
+		console.log(`Participant ${participantId} removed from store`);
 	}
 
 	function updateParticipant(
@@ -60,7 +77,11 @@ export const useParticipantStore = defineStore("participant", () => {
 			| Record<string, unknown>
 			| undefined;
 		if (participant) {
-			participants.value[participantId] = { ...participant, ...updates };
+			// Create new object to trigger Vue reactivity
+			const newParticipants = { ...participants.value };
+			newParticipants[participantId] = { ...participant, ...updates };
+			participants.value = newParticipants;
+			console.log(`Participant ${participantId} updated in store`);
 		}
 	}
 
@@ -72,11 +93,13 @@ export const useParticipantStore = defineStore("participant", () => {
 	}
 
 	function $reset() {
+		// Create completely new objects to ensure Vue reactivity
 		participants.value = {};
 		remoteVideos.value = {};
 		activeSpeakerIds.value = [];
 		stableSpeakerIds.value = [];
 		speakerStartTimes.value = {};
+		console.log("Participant store reset");
 	}
 
 	return {

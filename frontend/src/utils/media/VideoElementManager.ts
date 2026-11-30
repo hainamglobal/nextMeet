@@ -278,7 +278,18 @@ export class VideoElementManager {
 		}
 
 		this.videoElements.delete(participantId);
-		this.deferredAttachments.delete(participantId);
+
+		// Clean up deferred attachments
+		if (this.deferredAttachments.has(participantId)) {
+			const deferred = this.deferredAttachments.get(participantId);
+			if (deferred?.stream) {
+				for (const track of deferred.stream.getTracks()) {
+					track.stop();
+				}
+			}
+			this.deferredAttachments.delete(participantId);
+		}
+
 		this.lastVideoAttachAt.delete(participantId);
 		this.lastAudioAttachAt.delete(participantId);
 

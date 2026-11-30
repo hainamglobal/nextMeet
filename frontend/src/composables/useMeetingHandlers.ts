@@ -98,15 +98,7 @@ export function useMeetingHandlers(deps: MeetingHandlersDeps) {
 	const resetToPreview = async () => {
 		deps.connectionState.connectionError = null;
 		deps.connectionState.isConnecting = false;
-
-		// Attempt to rejoin directly instead of going back to preview
-		try {
-			await deps.sfuConnection.joinMeetingRoom();
-		} catch (error) {
-			// If rejoin fails, fall back to preview
-			console.error("Failed to rejoin meeting:", error);
-			deps.connectionState.isInPreview = true;
-		}
+		deps.connectionState.isInPreview = true;
 	};
 
 	const joinMeetingFromPreview = async () => {
@@ -176,6 +168,10 @@ export function useMeetingHandlers(deps: MeetingHandlersDeps) {
 	const tryJoinAgain = async () => {
 		deps.lobbyStore.isJoinRequestRejected = false;
 
+		// Reset connection error and state before retrying
+		deps.connectionState.connectionError = null;
+		deps.connectionState.isConnecting = false;
+
 		const isGuestSession =
 			!deps.currentUser.currentUser.value?.user_id &&
 			!deps.connectionState.guestAuthToken;
@@ -184,7 +180,17 @@ export function useMeetingHandlers(deps: MeetingHandlersDeps) {
 			return;
 		}
 
-		await deps.sfuConnection.joinMeetingRoom();
+		try {
+			await deps.sfuConnection.joinMeetingRoom();
+		} catch (error) {
+			console.error("Failed to rejoin meeting:", error);
+			// If whitelist error or permission error, may need to re-authenticate
+			const errorMsg = String(error).toLowerCase();
+			if (errorMsg.includes("whitelist") || errorMsg.includes("permission")) {
+				// Redirect to login to refresh session
+				window.location.href = `/login?redirect-to=${encodeURIComponent(window.location.pathname)}`;
+			}
+		}
 	};
 
 	const toggleChat = () => {

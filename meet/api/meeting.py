@@ -1123,6 +1123,17 @@ def approve_join_request(meeting_id: str, user_id: str, guest_id: str | None = N
 		frappe.throw(_("Only hosts and co-hosts can approve join requests"), frappe.PermissionError)
 
 	meeting.approve_user(user_id, approved_by=caller)
+
+	# Publish realtime event to notify all clients
+	frappe.publish_realtime(
+		"meeting_waiting_room_updated",
+		doctype=meeting.doctype,
+		docname=meeting.name,
+		message={"meeting": meeting.name, "waiting_count": len(meeting.get_waiting_room()), "action": "approved", "user_id": user_id},
+		room=f"meeting:{meeting.name}",
+		after_commit=True,
+	)
+
 	return {"meeting_id": meeting_id, "user_id": user_id, "message": "User approved successfully"}
 
 
@@ -1135,6 +1146,17 @@ def approve_all_join_requests(meeting_id: str, guest_id: str | None = None) -> d
 		frappe.throw(_("Only hosts and co-hosts can approve join requests"), frappe.PermissionError)
 
 	meeting.approve_all_users(approved_by=caller)
+
+	# Publish realtime event to notify all clients
+	frappe.publish_realtime(
+		"meeting_waiting_room_updated",
+		doctype=meeting.doctype,
+		docname=meeting.name,
+		message={"meeting": meeting.name, "waiting_count": len(meeting.get_waiting_room()), "action": "approved_all"},
+		room=f"meeting:{meeting.name}",
+		after_commit=True,
+	)
+
 	return {"meeting_id": meeting_id, "message": "All users approved successfully"}
 
 
@@ -1147,6 +1169,17 @@ def reject_join_request(meeting_id: str, user_id: str, guest_id: str | None = No
 		frappe.throw(_("Only hosts and co-hosts can reject join requests"), frappe.PermissionError)
 
 	meeting.reject_user(user_id, rejected_by=caller)
+
+	# Publish realtime event to notify all clients
+	frappe.publish_realtime(
+		"meeting_waiting_room_updated",
+		doctype=meeting.doctype,
+		docname=meeting.name,
+		message={"meeting": meeting.name, "waiting_count": len(meeting.get_waiting_room()), "action": "rejected", "user_id": user_id},
+		room=f"meeting:{meeting.name}",
+		after_commit=True,
+	)
+
 	return {"meeting_id": meeting_id, "user_id": user_id, "message": "User rejected successfully"}
 
 

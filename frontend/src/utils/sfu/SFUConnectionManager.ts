@@ -300,13 +300,35 @@ export class SFUConnectionManager {
 				participantId: string,
 				participant: Record<string, unknown>,
 			) => {
-				this.videoManager.removeVideoElement(participantId);
-				this.mediaManager.consumerManager.cleanupParticipantConsumers(
-					participantId,
+				console.log(`Cleaning up participant ${participantId}...`);
+
+				// 1. Remove all consumers for this participant
+				const removedConsumers =
+					this.mediaManager.consumerManager.cleanupParticipantConsumers(
+						participantId,
+					);
+				console.log(
+					`Removed ${removedConsumers.length} consumers for ${participantId}`,
 				);
-				if (this.eventHandlers.onParticipantLeft) {
-					this.eventHandlers.onParticipantLeft({ participantId, participant });
+
+				// 2. Remove processed consumer tracking
+				for (const consumer of removedConsumers) {
+					this.mediaManager.processedConsumers.delete(consumer.id);
 				}
+
+				// 3. Remove video and audio elements
+				this.videoManager.removeVideoElement(participantId);
+				console.log(`Removed video elements for ${participantId}`);
+
+				// 4. Trigger event handler
+				if (this.eventHandlers.onParticipantLeft) {
+					this.eventHandlers.onParticipantLeft({
+						participantId,
+						participant,
+					});
+				}
+
+				console.log(`Participant ${participantId} cleanup completed`);
 			},
 			onParticipantUpdated: (
 				participantId: string,
