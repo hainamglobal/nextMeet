@@ -180,17 +180,28 @@ export function useMeetingHandlers(deps: MeetingHandlersDeps) {
 			return;
 		}
 
-		try {
-			await deps.sfuConnection.joinMeetingRoom();
-		} catch (error) {
-			console.error("Failed to rejoin meeting:", error);
-			// If whitelist error or permission error, may need to re-authenticate
-			const errorMsg = String(error).toLowerCase();
-			if (errorMsg.includes("whitelist") || errorMsg.includes("permission")) {
-				// Redirect to login to refresh session
-				window.location.href = `/login?redirect-to=${encodeURIComponent(window.location.pathname)}`;
+		// Return to preview first to reset state, then attempt rejoin
+		deps.connectionState.isInPreview = true;
+
+		// Wait a moment for UI to update, then try to rejoin
+		setTimeout(async () => {
+			try {
+				await deps.sfuConnection.joinMeetingRoom();
+			} catch (error) {
+				console.error("Failed to rejoin meeting:", error);
+				const errorStr = String(error).toLowerCase();
+
+				// If permission/session error, redirect to login
+				if (
+					errorStr.includes("whitelist") ||
+					errorStr.includes("permission") ||
+					errorStr.includes("not authenticated") ||
+					errorStr.includes("session expired")
+				) {
+					window.location.href = `/login?redirect-to=${encodeURIComponent(window.location.pathname)}`;
+				}
 			}
-		}
+		}, 300);
 	};
 
 	const toggleChat = () => {
