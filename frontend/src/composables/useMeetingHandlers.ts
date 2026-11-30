@@ -95,10 +95,18 @@ interface MeetingHandlersDeps {
 }
 
 export function useMeetingHandlers(deps: MeetingHandlersDeps) {
-	const resetToPreview = () => {
+	const resetToPreview = async () => {
 		deps.connectionState.connectionError = null;
 		deps.connectionState.isConnecting = false;
-		deps.connectionState.isInPreview = true;
+
+		// Attempt to rejoin directly instead of going back to preview
+		try {
+			await deps.sfuConnection.joinMeetingRoom();
+		} catch (error) {
+			// If rejoin fails, fall back to preview
+			console.error("Failed to rejoin meeting:", error);
+			deps.connectionState.isInPreview = true;
+		}
 	};
 
 	const joinMeetingFromPreview = async () => {

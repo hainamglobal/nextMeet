@@ -62,20 +62,38 @@ export class ParticipantManager {
 	}
 
 	addParticipant(participantData: ParticipantData): Participant {
+		// Normalize participant ID - try participantId first, then user_id
+		const normalizedId = (participantData.participantId ||
+			participantData.user_id) as string;
+
+		if (!normalizedId) {
+			throw new Error(
+				"Cannot add participant without participantId or user_id",
+			);
+		}
+
+		// Check if participant already exists (deduplicate on rejoin)
+		const existing = this.participants.get(normalizedId);
+		if (existing) {
+			console.warn(
+				`Participant ${normalizedId} already exists, updating instead of adding`,
+			);
+			return this.updateParticipant(normalizedId, participantData) || existing;
+		}
+
 		const participant: Participant = {
-			user_id:
-				participantData.participantId || (participantData.user_id as string),
+			user_id: normalizedId,
 			user_name:
 				participantData.userData?.name ||
 				participantData.user_name ||
-				participantData.participantId ||
+				normalizedId ||
 				"",
 			avatar:
 				participantData.userData?.avatar || participantData.avatar || null,
 			initials: this.generateInitials(
 				participantData.userData?.name ||
 					participantData.user_name ||
-					participantData.participantId ||
+					normalizedId ||
 					"",
 			),
 			audio_enabled: participantData.userData?.audio_enabled,

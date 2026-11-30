@@ -156,6 +156,9 @@ export function useSFUConnection(deps: {
 		null,
 	);
 	let stabilityCheckTimeout: ReturnType<typeof setTimeout> | null = null;
+	let participantOfflineCheckInterval: ReturnType<typeof setInterval> | null = null;
+	const participantLastActive = new Map<string, number>();
+	const PARTICIPANT_TIMEOUT_MS = 30000; // 30 seconds
 
 	const handleParticipantJoined = (participant: Record<string, unknown>) => {
 		const participantName = participant?.user_name || participant?.user_id;
@@ -171,6 +174,7 @@ export function useSFUConnection(deps: {
 		}
 
 		participantStore.addParticipant(participant);
+		participantLastActive.set(participantId as string, Date.now());
 
 		audioNotificationManager.playJoinNotification(
 			participant.participantId as string,
@@ -209,6 +213,7 @@ export function useSFUConnection(deps: {
 		const participantName = participant?.user_name || participantId;
 
 		participantStore.removeParticipant(participantId);
+		participantLastActive.delete(participantId);
 
 		if (participantId === currentUser.currentUser.value?.user_id) {
 			return;
@@ -239,6 +244,50 @@ export function useSFUConnection(deps: {
 	) => {
 		if (participantId) {
 			participantStore.updateParticipant(participantId, updates || {});
+			participantLastActive.set(participantId, Date.now());
+		}
+	};
+
+	const checkOfflineParticipants = () => {
+		const now = Date.now();
+		const participantIds = Array.from(participantLastActive.keys());
+
+		for (const participantId of participantIds) {
+			const lastActive = participantLastActive.get(participantId) || 0;
+			const timeSinceLastActive = now - lastActive;
+
+			if (timeSinceLastActive > PARTICIPANT_TIMEOUT_MS) {
+				const participant = participantStore.participants[participantId] as
+					| Record<string, unknown>
+					| undefined;
+				const participantName = participant?.user_name || participantId;
+
+				console.warn(
+					`Participant ${participantId} offline for ${timeSinceLastActive}ms, removing...`,
+				);
+
+				participantStore.removeParticipant(participantId);
+				participantLastActive.delete(participantId);
+
+				if (participantId !== currentUser.currentUser.value?.user_id) {
+					const LucideUserIcon = defineAsyncComponent(
+						() => import("~icons/lucide/user"),
+					);
+
+					toast.create({
+						message: `${participantName} đã ngắt kết nối`,
+						icon: participant?.avatar
+							? h("img", {
+									src: participant.avatar as string,
+									class: "rounded-full",
+								})
+							: h(LucideUserIcon, {
+									class: "text-white",
+								}),
+						duration: 3,
+					});
+				}
+			}
 		}
 	};
 
@@ -423,6 +472,15 @@ export function useSFUConnection(deps: {
 			connectionState.isSetupComplete = true;
 			socketDisconnected = !sfuClient.isConnected();
 			updateNetworkStatus();
+
+			// Start checking for offline participants every 5 seconds
+			if (participantOfflineCheckInterval) {
+				clearInterval(participantOfflineCheckInterval);
+			}
+			participantOfflineCheckInterval = setInterval(
+				checkOfflineParticipants,
+				5000,
+			);
 
 			if (isHost || isCohost || connectionState.isHost) {
 				fetchExistingWaitingRoomUsers();
@@ -898,6 +956,11 @@ export function useSFUConnection(deps: {
 			clearTimeout(stabilityCheckTimeout);
 			stabilityCheckTimeout = null;
 		}
+		if (participantOfflineCheckInterval) {
+			clearInterval(participantOfflineCheckInterval);
+			participantOfflineCheckInterval = null;
+		}
+		participantLastActive.clear();
 
 		// Cancel any still-pending join request (e.g. user navigated away without
 		// clicking the "Leave waiting room" button)

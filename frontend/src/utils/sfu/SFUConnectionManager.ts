@@ -401,7 +401,10 @@ export class SFUConnectionManager {
 			}
 
 			const d = data as ParticipantData;
-			this.participantManager.removeParticipant(d.participantId || "");
+			const participantId = d.participantId || d.user_id || "";
+			if (participantId) {
+				this.participantManager.removeParticipant(participantId);
+			}
 		});
 
 		this.sfuClient.on("producer_created", async (data: unknown) => {

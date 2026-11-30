@@ -27,7 +27,16 @@ export const useParticipantStore = defineStore("participant", () => {
 	function addParticipant(participant: Record<string, unknown>) {
 		const userId = participant.user_id as string;
 		if (!userId) return;
-		participants.value[userId] = participant;
+
+		// Check for duplicates when re-adding a participant
+		if (participants.value[userId]) {
+			console.warn(
+				`Participant ${userId} already exists in store, updating instead`,
+			);
+			participants.value[userId] = { ...participants.value[userId], ...participant };
+		} else {
+			participants.value[userId] = participant;
+		}
 	}
 
 	function removeParticipant(participantId: string) {

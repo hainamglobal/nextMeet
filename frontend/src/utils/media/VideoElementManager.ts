@@ -32,6 +32,22 @@ export class VideoElementManager {
 
 		const videoEl = element as HTMLVideoElement;
 		const previousElement = this.videoElements.get(participantId);
+
+		// If registering a new element for this participant, clean up old one
+		if (previousElement && previousElement !== videoEl) {
+			console.log(
+				`Replacing video element for ${participantId}, cleaning up old element`,
+			);
+			const previousVideoStream =
+				previousElement?.srcObject as MediaStream | null;
+			if (previousVideoStream) {
+				for (const track of previousVideoStream.getTracks()) {
+					track.stop();
+				}
+				previousElement.srcObject = null;
+			}
+		}
+
 		const previousVideoStream =
 			previousElement?.srcObject as MediaStream | null;
 

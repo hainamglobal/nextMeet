@@ -56,7 +56,7 @@
 					<lucide-alert-circle class="w-12 h-12 mx-auto" />
 				</div>
 				<p class="text-lg mb-4">{{ connectionState.connectionError }}</p>
-				<Button @click="resetToPreview" variant="outline" theme="red">Thử lại</Button>
+				<Button @click="resetToPreview" :loading="connectionState.isConnecting" variant="outline" theme="red">Thử lại</Button>
 			</div>
 		</div>
 
