@@ -301,7 +301,8 @@
 
 			<LobbyOverlay
 				v-if="(isInLobby || isWaitingForApproval) && !isRejected"
-				@leave="isWaitingForApproval ? leaveWaitingRoom : leaveLobby"
+				:loading="isLeavingLobby"
+				@leave="handleLeaveLobby"
 			/>
 
 			<RejectionOverlay v-if="isRejected && isGuestSession" @leave="goHome" />
@@ -732,6 +733,7 @@ const chatNotificationQueue = ref<InstanceType<
 const isReactionPickerOpen = ref(false);
 const isFullscreen = ref(false);
 const isToolbarVisible = ref(true);
+const isLeavingLobby = ref(false);
 
 function showCallEndedScreen() {
 	callEnded.value = true;
@@ -802,6 +804,20 @@ const togglePeople = () => {
 const toggleReactions = (payload: string) => {
 	reactions.onSendReaction(payload);
 	isReactionPickerOpen.value = false;
+};
+
+const handleLeaveLobby = async () => {
+	if (isLeavingLobby.value) return;
+	isLeavingLobby.value = true;
+	try {
+		if (isWaitingForApproval.value) {
+			await leaveWaitingRoom();
+		} else {
+			await leaveLobby();
+		}
+	} finally {
+		isLeavingLobby.value = false;
+	}
 };
 
 const syncFullscreenState = () => {
