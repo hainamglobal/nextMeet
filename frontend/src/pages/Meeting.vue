@@ -301,7 +301,7 @@
 
 			<LobbyOverlay
 				v-if="(isInLobby || isWaitingForApproval) && !isRejected"
-				@leave="leaveLobby"
+				@leave="isWaitingForApproval ? leaveWaitingRoom : leaveLobby"
 			/>
 
 			<RejectionOverlay v-if="isRejected && isGuestSession" @leave="goHome" />

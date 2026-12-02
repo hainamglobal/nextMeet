@@ -15,6 +15,7 @@ from meet.api.meeting import (
 	_update_meeting_session_presence,
 	_relay_presence_callback,
 	_resolve_meeting_host_name,
+	cancel_join_request,
 	get_approved_guest_connection_details,
 	get_join_status,
 	get_sfu_connection_details,
@@ -450,6 +451,18 @@ class IntegrationTestMeetingApi(IntegrationTestCase):
 		self.meeting.approve_user(self.outsider_email, approved_by=self.host_email)
 
 		self.assertEqual(get_join_status(self.meeting.name)["status"], "joined")
+
+	def test_user_can_cancel_own_join_request(self):
+		self.meeting.join(self.outsider_email)
+		self.assertIn(self.outsider_email, self.meeting.get_waiting_room())
+
+		frappe.set_user(self.outsider_email)
+		result = cancel_join_request(self.meeting.name)
+
+		self.assertTrue(result["removed"])
+		self.meeting.reload()
+		self.assertNotIn(self.outsider_email, self.meeting.get_waiting_room())
+		self.assertEqual(get_join_status(self.meeting.name)["status"], "not_requested")
 
 	@patch("meet.api.meeting.get_guest_session")
 	def test_guest_connection_status_stays_waiting_until_host_approves(self, get_guest_session):

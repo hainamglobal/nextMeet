@@ -710,6 +710,28 @@ export function useSFUConnection(deps: {
 		}
 	};
 
+	const handleMeetingWaitingRoomUpdated = (data: Record<string, unknown>) => {
+		if (data.meeting !== meetingId) return;
+
+		const action = data.action as string | undefined;
+		const userId = (data.user_id || data.user) as string | undefined;
+		if (
+			userId &&
+			(action === "cancelled" || action === "approved" || action === "rejected")
+		) {
+			lobbyStore.removeLobbyUser(userId);
+			return;
+		}
+		if (action === "approved_all") {
+			lobbyStore.setLobbyUsers([]);
+			return;
+		}
+
+		if (connectionState.isHost || (lobbyStore.lobbyUsers?.length || 0) > 0) {
+			void fetchExistingWaitingRoomUsers();
+		}
+	};
+
 	const syncSignedInJoinStatus = async () => {
 		try {
 			const result = (await frappeRequest({
@@ -748,6 +770,7 @@ export function useSFUConnection(deps: {
 		socket.on("meeting_user_approved", handleMeetingUserApproved);
 		socket.on("meeting_user_rejected", handleMeetingUserRejected);
 		socket.on("meeting_join_cancelled", handleMeetingJoinCancelled);
+		socket.on("meeting_waiting_room_updated", handleMeetingWaitingRoomUpdated);
 
 		const guestId =
 			connectionState.guestId || sessionStorage.getItem("guest_id");
@@ -788,6 +811,7 @@ export function useSFUConnection(deps: {
 		socket.off("meeting_user_approved", handleMeetingUserApproved);
 		socket.off("meeting_user_rejected", handleMeetingUserRejected);
 		socket.off("meeting_join_cancelled", handleMeetingJoinCancelled);
+		socket.off("meeting_waiting_room_updated", handleMeetingWaitingRoomUpdated);
 	};
 
 	const handleGuestJoinResult = async (
@@ -916,6 +940,14 @@ export function useSFUConnection(deps: {
 		}
 	};
 
+	const getCsrfToken = () => {
+		if (typeof window === "undefined") return "";
+		const token = (window as Window & { csrf_token?: string }).csrf_token;
+		if (token && token !== "{{ csrf_token }}") return token;
+		const match = document.cookie.match(/(?:^|; )csrf_token=([^;]*)/);
+		return match ? decodeURIComponent(match[1]) : "";
+	};
+
 	const cancelPendingJoinRequest = () => {
 		// Cancel any pending join request when leaving the page (implicit leave)
 		if (!lobbyStore.isWaitingForApproval) return;
@@ -923,11 +955,36 @@ export function useSFUConnection(deps: {
 			connectionState.guestId || sessionStorage.getItem("guest_id");
 		const params: Record<string, string> = { meeting_id: meetingId };
 		if (guestId) params.guest_id = guestId;
-		// Use sendBeacon for reliability during page unload; fall back to fetch
+		const csrf = getCsrfToken();
+		if (csrf) params.csrf_token = csrf;
+
 		const url = `/api/method/meet.api.meeting.cancel_join_request`;
 		const body = new URLSearchParams(params);
+		const headers: Record<string, string> = {
+			"Content-Type": "application/x-www-form-urlencoded",
+		};
+		if (csrf) headers["X-Frappe-CSRF-Token"] = csrf;
+
+		if (typeof fetch !== "undefined") {
+			void fetch(url, {
+				method: "POST",
+				body: new Blob([body.toString()], {
+					type: "application/x-www-form-urlencoded",
+				}),
+				credentials: "include",
+				keepalive: true,
+				headers,
+			}).catch(() => {});
+			return;
+		}
+
 		if (typeof navigator !== "undefined" && navigator.sendBeacon) {
-			navigator.sendBeacon(url, body);
+			navigator.sendBeacon(
+				url,
+				new Blob([body.toString()], {
+					type: "application/x-www-form-urlencoded",
+				}),
+			);
 		} else {
 			frappeRequest({ url: `meet.api.meeting.cancel_join_request`, params }).catch(
 				() => {},
@@ -935,17 +992,19 @@ export function useSFUConnection(deps: {
 		}
 	};
 
-	const handleBeforeUnload = () => {
+	const handlePageLeave = () => {
 		cancelPendingJoinRequest();
 	};
 
 	if (typeof window !== "undefined") {
-		window.addEventListener("beforeunload", handleBeforeUnload);
+		window.addEventListener("pagehide", handlePageLeave);
+		window.addEventListener("beforeunload", handlePageLeave);
 	}
 
 	onUnmounted(async () => {
 		if (typeof window !== "undefined") {
-			window.removeEventListener("beforeunload", handleBeforeUnload);
+			window.removeEventListener("pagehide", handlePageLeave);
+			window.removeEventListener("beforeunload", handlePageLeave);
 		}
 
 		if (activeSpeakerTimeout.value) {

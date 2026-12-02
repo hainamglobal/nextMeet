@@ -35,7 +35,7 @@ test.describe("Restricted meeting", () => {
 				.locator("[data-testid^='waiting-user-']")
 				.filter({ hasText: guestName }),
 		).toBeVisible({ timeout: lobbyTransitionTimeout });
-		await hostPage.getByRole("button", { name: "Admit all" }).click();
+		await hostPage.getByRole("button", { name: "Cho phép tất cả" }).click();
 
 		await expect(guest.page.getByTestId("meeting-layout")).toBeVisible();
 		await expect(guest.page.getByTestId("toolbar-end-call")).toBeVisible();
@@ -90,5 +90,48 @@ test.describe("Restricted meeting", () => {
 		await expect(
 			guest.page.getByRole("heading", { name: "Waiting to be admitted" }),
 		).toBeVisible({ timeout: lobbyTransitionTimeout });
+	});
+
+	test("host waiting list removes guest after they cancel the join request", async ({
+		hostPage,
+		restrictedMeetingId,
+		createParticipant,
+	}) => {
+		const meetingId = restrictedMeetingId;
+		const guest = await createParticipant();
+		const guestName = `Guest Cancelled ${test.info().parallelIndex}-${test.info().retry}`;
+
+		await hostPage.goto(`/meet/${meetingId}`);
+		await joinFromPreview(hostPage);
+
+		await guest.page.goto(`/meet/${meetingId}`);
+		await expect(guest.page.getByTestId("meeting-preview")).toBeVisible();
+		const guestNameInput = guest.page.getByPlaceholder("John Doe");
+		await guestNameInput.fill(guestName);
+		await expect(guestNameInput).toHaveValue(guestName);
+		await expect(guest.page.getByTestId("join-meeting-preview-button")).toBeEnabled();
+		await guest.page.getByTestId("join-meeting-preview-button").click();
+
+		await expect(guest.page.getByTestId("waiting-room-overlay")).toBeVisible({
+			timeout: lobbyTransitionTimeout,
+		});
+
+		await hostPage.getByTestId("toolbar-people").click();
+		await expect(hostPage.getByTestId("people-panel")).toBeVisible();
+
+		const waitingGuestRows = hostPage
+			.getByTestId("people-panel")
+			.locator("[data-testid^='waiting-user-']")
+			.filter({ hasText: guestName });
+
+		await expect(waitingGuestRows).toHaveCount(1, {
+			timeout: lobbyTransitionTimeout,
+		});
+
+		await guest.page.getByTestId("leave-waiting-room-button").click();
+
+		await expect(waitingGuestRows).toHaveCount(0, {
+			timeout: lobbyTransitionTimeout,
+		});
 	});
 });
