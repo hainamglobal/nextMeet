@@ -1233,7 +1233,12 @@ def cancel_join_request(meeting_id: str, guest_id: str | None = None) -> dict:
 		"meeting_waiting_room_updated",
 		doctype=meeting.doctype,
 		docname=meeting.name,
-		message={"meeting": meeting.name, "waiting_count": len(meeting.get_waiting_room())},
+		message={
+			"meeting": meeting.name,
+			"waiting_count": len(meeting.get_waiting_room()),
+			"action": "cancelled",
+			"user_id": caller,
+		},
 		room=f"meeting:{meeting.name}",
 		after_commit=True,
 	)

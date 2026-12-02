@@ -133,26 +133,38 @@ export function useMeetingHandlers(deps: MeetingHandlersDeps) {
 		);
 	};
 
+	const cancelOwnJoinRequest = async () => {
+		const guestId =
+			deps.connectionState.guestId || sessionStorage.getItem("guest_id");
+		await frappeRequest({
+			url: "meet.api.meeting.cancel_join_request",
+			params: {
+				meeting_id: deps.meetingId,
+				...(guestId ? { guest_id: guestId } : {}),
+			},
+		});
+	};
+
 	const leaveWaitingRoom = async () => {
 		try {
-			const guestId =
-				deps.connectionState.guestId || sessionStorage.getItem("guest_id");
-			await frappeRequest({
-				url: "meet.api.meeting.cancel_join_request",
-				params: {
-					meeting_id: deps.meetingId,
-					...(guestId ? { guest_id: guestId } : {}),
-				},
-			});
+			await cancelOwnJoinRequest();
 		} catch (error) {
 			console.warn("Failed to cancel waiting room request:", error);
 		}
 		deps.lobbyStore.isWaitingForApproval = false;
 		deps.lobbyStore.isJoinRequestRejected = false;
+		deps.lobbyStore.isInLobby = false;
 		deps.router.push({ name: "Home" });
 	};
 
 	const leaveLobby = async () => {
+		if (deps.lobbyStore.isWaitingForApproval) {
+			try {
+				await cancelOwnJoinRequest();
+			} catch (error) {
+				console.warn("Failed to cancel waiting room request:", error);
+			}
+		}
 		deps.lobbyStore.isInLobby = false;
 		deps.lobbyStore.isWaitingForApproval = false;
 		deps.lobbyStore.lobbyParticipantCount = 0;
