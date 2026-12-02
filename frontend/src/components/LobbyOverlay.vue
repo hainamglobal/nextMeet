@@ -20,6 +20,8 @@
 				<Button
 					variant="outline"
 					data-testid="leave-waiting-room-button"
+					:loading="loading"
+					:disabled="loading"
 					@click="$emit('leave')"
 					class="w-full"
 				>
@@ -35,6 +37,10 @@
 
 <script setup lang="ts">
 import { Button } from "frappe-ui";
+
+defineProps<{
+	loading?: boolean;
+}>();
 
 defineEmits<{
 	leave: [];
