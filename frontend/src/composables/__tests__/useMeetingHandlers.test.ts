@@ -1,13 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 
-const { mockFrappeRequest, mockToastError, mockToastSuccess } = vi.hoisted(
-	() => ({
+const { mockFrappeRequest, mockToastError, mockToastSuccess, mockSession } =
+	vi.hoisted(() => ({
 		mockFrappeRequest: vi.fn(),
 		mockToastError: vi.fn(),
 		mockToastSuccess: vi.fn(),
-	}),
-);
+		mockSession: { isLoggedIn: false },
+	}));
 
 vi.mock("frappe-ui", () => ({
 	frappeRequest: mockFrappeRequest,
@@ -17,9 +17,18 @@ vi.mock("frappe-ui", () => ({
 	},
 }));
 
+vi.mock("../../data/session", () => ({
+	session: mockSession,
+}));
+
 import { useMeetingHandlers } from "../useMeetingHandlers";
 
-function createTestDeps(overrides: { guestId?: string | null } = {}) {
+function createTestDeps(
+	overrides: {
+		guestId?: string | null;
+		user?: { user_id?: string; is_guest?: boolean } | null;
+	} = {},
+) {
 	const lobbyStore = {
 		isWaitingForApproval: true,
 		isJoinRequestRejected: false,
@@ -57,6 +66,12 @@ function createTestDeps(overrides: { guestId?: string | null } = {}) {
 		push: vi.fn(),
 	};
 
+	const currentUserRef = ref(overrides.user ?? null);
+	const resetCurrentUser = vi.fn(() => {
+		currentUserRef.value = {};
+	});
+	const joinMeetingRoom = vi.fn().mockResolvedValue(undefined);
+
 	const deps = {
 		connectionState,
 		mediaState: {} as never,
@@ -67,13 +82,14 @@ function createTestDeps(overrides: { guestId?: string | null } = {}) {
 		raiseHandStore: {} as never,
 		gridLayout: {} as never,
 		currentUser: {
-			currentUser: ref(null),
+			currentUser: currentUserRef,
 			setCurrentUser: vi.fn(),
+			resetCurrentUser,
 		} as never,
 		sfuConnection: {
 			sfuManager: ref(null),
 			sfuClient: {} as never,
-			joinMeetingRoom: vi.fn(),
+			joinMeetingRoom,
 			handleGuestJoinResult: vi.fn(),
 		},
 		mediaControls: {
@@ -98,12 +114,20 @@ function createTestDeps(overrides: { guestId?: string | null } = {}) {
 		router: router as never,
 	};
 
-	return { deps, lobbyStore, router };
+	return {
+		deps,
+		lobbyStore,
+		connectionState,
+		router,
+		resetCurrentUser,
+		joinMeetingRoom,
+	};
 }
 
 describe("useMeetingHandlers waiting room leave", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockSession.isLoggedIn = false;
 		mockFrappeRequest.mockResolvedValue({ removed: true });
 		vi.stubGlobal("sessionStorage", {
 			getItem: vi.fn().mockReturnValue(null),
@@ -167,5 +191,90 @@ describe("useMeetingHandlers waiting room leave", () => {
 		expect(lobbyStore.isWaitingForApproval).toBe(false);
 		expect(lobbyStore.lobbyParticipantCount).toBe(0);
 		expect(router.push).toHaveBeenCalledWith({ name: "Home" });
+	});
+});
+
+describe("useMeetingHandlers tryJoinAgain", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.clearAllMocks();
+		mockSession.isLoggedIn = false;
+		vi.stubGlobal("sessionStorage", {
+			getItem: vi.fn().mockReturnValue(null),
+			setItem: vi.fn(),
+			removeItem: vi.fn(),
+		});
+	});
+
+	it("returns rejected guest to preview without calling joinMeetingRoom", async () => {
+		const {
+			deps,
+			lobbyStore,
+			connectionState,
+			resetCurrentUser,
+			joinMeetingRoom,
+		} = createTestDeps({
+			guestId: "guest_789",
+			user: { user_id: "guest_789", is_guest: true },
+		});
+		lobbyStore.isJoinRequestRejected = true;
+		connectionState.isInPreview = false;
+
+		const { tryJoinAgain } = useMeetingHandlers(deps);
+		await tryJoinAgain();
+		await vi.advanceTimersByTimeAsync(500);
+
+		expect(lobbyStore.isJoinRequestRejected).toBe(false);
+		expect(connectionState.isInPreview).toBe(true);
+		expect(connectionState.guestId).toBeNull();
+		expect(resetCurrentUser).toHaveBeenCalledTimes(1);
+		expect(joinMeetingRoom).not.toHaveBeenCalled();
+	});
+
+	it("returns guest-flow user even when session is logged in to preview without calling joinMeetingRoom", async () => {
+		mockSession.isLoggedIn = true;
+		const {
+			deps,
+			lobbyStore,
+			connectionState,
+			resetCurrentUser,
+			joinMeetingRoom,
+		} = createTestDeps({
+			guestId: "guest_999",
+			user: { user_id: "guest_999", is_guest: true },
+		});
+		lobbyStore.isJoinRequestRejected = true;
+		connectionState.isInPreview = false;
+
+		const { tryJoinAgain } = useMeetingHandlers(deps);
+		await tryJoinAgain();
+		await vi.advanceTimersByTimeAsync(500);
+
+		expect(lobbyStore.isJoinRequestRejected).toBe(false);
+		expect(connectionState.isInPreview).toBe(true);
+		expect(resetCurrentUser).toHaveBeenCalledTimes(1);
+		expect(joinMeetingRoom).not.toHaveBeenCalled();
+	});
+
+	it("retries joinMeetingRoom for logged-in non-guest users", async () => {
+		mockSession.isLoggedIn = true;
+		const { deps, lobbyStore, connectionState, joinMeetingRoom } =
+			createTestDeps({
+				user: { user_id: "user@example.com", is_guest: false },
+			});
+		lobbyStore.isJoinRequestRejected = true;
+		connectionState.isInPreview = false;
+
+		const { tryJoinAgain } = useMeetingHandlers(deps);
+		await tryJoinAgain();
+		await vi.advanceTimersByTimeAsync(300);
+
+		expect(lobbyStore.isJoinRequestRejected).toBe(false);
+		expect(connectionState.isInPreview).toBe(true);
+		expect(joinMeetingRoom).toHaveBeenCalledTimes(1);
 	});
 });
