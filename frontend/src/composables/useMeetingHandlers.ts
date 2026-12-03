@@ -1,6 +1,7 @@
 import { frappeRequest, toast } from "frappe-ui";
 import type { Ref } from "vue";
 import type { Router } from "vue-router";
+import { session } from "../data/session";
 import type { TransportManager } from "../utils/media/TransportManager";
 import type { SFUClient } from "../utils/SFUClient";
 import type { ChatStore } from "./useChatStore";
@@ -185,9 +186,20 @@ export function useMeetingHandlers(deps: MeetingHandlersDeps) {
 		deps.connectionState.isConnecting = false;
 
 		const isGuestSession =
-			!deps.currentUser.currentUser.value?.user_id &&
-			!deps.connectionState.guestAuthToken;
+			!session.isLoggedIn ||
+			Boolean(deps.currentUser.currentUser.value?.is_guest) ||
+			(!deps.currentUser.currentUser.value?.user_id &&
+				!deps.connectionState.guestAuthToken);
 		if (isGuestSession) {
+			deps.connectionState.guestId = null;
+			deps.connectionState.guestAuthToken = null;
+			deps.connectionState.guestSfuUrl = null;
+			deps.connectionState.guestSfuPort = null;
+			sessionStorage.removeItem("guest_id");
+			sessionStorage.removeItem("guest_status");
+			if (!session.isLoggedIn || deps.currentUser.currentUser.value?.is_guest) {
+				deps.currentUser.resetCurrentUser();
+			}
 			deps.connectionState.isInPreview = true;
 			return;
 		}
