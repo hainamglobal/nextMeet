@@ -12,6 +12,7 @@ export class RoomRegistry {
 	private raisedHands: Record<string, Record<string, string>> = {};
 	private hostOnlyChat: Record<string, boolean> = {};
 	private participantSockets: Map<string, Map<string, string>> = new Map();
+	private disconnectTimers: Map<string, Map<string, NodeJS.Timeout>> = new Map();
 
 	constructor(io: Server<ClientToServerEvents, ServerToClientEvents>) {
 		this.io = io;
@@ -31,6 +32,39 @@ export class RoomRegistry {
 
 	isCurrentParticipantSocket(roomId: string, participantId: string, socketId: string): boolean {
 		return this.participantSockets.get(roomId)?.get(participantId) === socketId;
+	}
+
+	hasParticipantSocket(roomId: string, participantId: string): boolean {
+		return Boolean(this.participantSockets.get(roomId)?.get(participantId));
+	}
+
+	scheduleDisconnectTimer(
+		roomId: string,
+		participantId: string,
+		timer: NodeJS.Timeout,
+	): void {
+		this.cancelDisconnectTimer(roomId, participantId);
+		const timers =
+			this.disconnectTimers.get(roomId) ?? new Map<string, NodeJS.Timeout>();
+		timers.set(participantId, timer);
+		this.disconnectTimers.set(roomId, timers);
+	}
+
+	cancelDisconnectTimer(roomId: string, participantId: string): void {
+		const timers = this.disconnectTimers.get(roomId);
+		if (!timers) return;
+		const existing = timers.get(participantId);
+		if (existing) {
+			clearTimeout(existing);
+			timers.delete(participantId);
+		}
+		if (timers.size === 0) {
+			this.disconnectTimers.delete(roomId);
+		}
+	}
+
+	hasPendingDisconnects(roomId: string): boolean {
+		return (this.disconnectTimers.get(roomId)?.size ?? 0) > 0;
 	}
 
 	addPreviewSocket(roomId: string, socketId: string): void {
@@ -87,6 +121,13 @@ export class RoomRegistry {
 		delete this.raisedHands[roomId];
 		delete this.hostOnlyChat[roomId];
 		this.participantSockets.delete(roomId);
+		const timers = this.disconnectTimers.get(roomId);
+		if (timers) {
+			for (const timer of timers.values()) {
+				clearTimeout(timer);
+			}
+			this.disconnectTimers.delete(roomId);
+		}
 	}
 
 	emitToFullAccessParticipants(

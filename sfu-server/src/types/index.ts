@@ -434,5 +434,6 @@ declare module 'socket.io' {
 		presenceCallbackUrl?: string;
 		presenceHostName?: string;
 		scope?: SFUScope;
+		explicitLeave?: boolean;
 	}
 }

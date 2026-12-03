@@ -1,4 +1,5 @@
-import { describe, expect, it, type vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PASSIVE_DISCONNECT_GRACE_MS } from '../handlers/DisconnectHandlers';
 import {
 	createManager,
 	createMockSocket,
@@ -46,6 +47,9 @@ function emitJoin(
 }
 
 describe('SocketHandlerManager characterization', () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
 	it('join_room with scope:full adds the socket to fullAccessSockets, calls mediasoup.createRoom + addPeer, and emits existing_raised_hands to the joiner', async () => {
 		const harness = createManager();
 		const socket = connectFullSocket(harness, { id: 'sock-A' });
@@ -116,7 +120,7 @@ describe('SocketHandlerManager characterization', () => {
 		);
 	});
 
-	it('disconnect of a full-access socket removes the peer, broadcasts participant_left, and closes the room when the last full-access socket leaves', async () => {
+	it('explicit leave_room removes the peer immediately without waiting for the 30s grace period', async () => {
 		const harness = createManager();
 
 		const stay = connectFullSocket(harness, {
@@ -132,17 +136,17 @@ describe('SocketHandlerManager characterization', () => {
 		});
 		emitJoin(socket);
 		await new Promise((r) => setImmediate(r));
-		expect(harness.mediasoup.addPeer).toHaveBeenCalled();
 
-		(harness.mediasoup.addPeer as ReturnType<typeof vi.fn>).mockClear();
 		(harness.mediasoup.removePeer as ReturnType<typeof vi.fn>).mockClear();
 		(harness.mediasoup.closeRoom as ReturnType<typeof vi.fn>).mockClear();
-		socket.emitCalls.length = 0;
 		stay.emitCalls.length = 0;
 
+		socket.fire('leave_room', {});
+		await new Promise((r) => setImmediate(r));
 		socket.fire('disconnect');
 		await new Promise((r) => setImmediate(r));
 
+		expect(harness.mediasoup.removePeer).toHaveBeenCalledTimes(1);
 		expect(harness.mediasoup.removePeer).toHaveBeenCalledWith(
 			'room-1',
 			'user-1',
@@ -152,6 +156,8 @@ describe('SocketHandlerManager characterization', () => {
 		);
 		expect(harness.mediasoup.closeRoom).not.toHaveBeenCalled();
 
+		stay.fire('leave_room', {});
+		await new Promise((r) => setImmediate(r));
 		stay.fire('disconnect');
 		await new Promise((r) => setImmediate(r));
 
@@ -160,6 +166,175 @@ describe('SocketHandlerManager characterization', () => {
 			'stay-1',
 		);
 		expect(harness.mediasoup.closeRoom).toHaveBeenCalledWith('room-1');
+	});
+
+	it('passive disconnect keeps the peer for 30s and removes them after 30s if they do not reconnect', async () => {
+		vi.useFakeTimers();
+		const harness = createManager();
+
+		const stay = connectFullSocket(harness, {
+			id: 'sock-stay',
+			userId: 'stay-1',
+		});
+		emitJoin(stay, { userId: 'stay-1', name: 'Stay' });
+		await vi.advanceTimersByTimeAsync(0);
+
+		const socket = connectFullSocket(harness, {
+			id: 'sock-passive',
+			userId: 'user-1',
+		});
+		emitJoin(socket);
+		await vi.advanceTimersByTimeAsync(0);
+
+		(harness.mediasoup.removePeer as ReturnType<typeof vi.fn>).mockClear();
+		(harness.mediasoup.closeRoom as ReturnType<typeof vi.fn>).mockClear();
+		stay.emitCalls.length = 0;
+
+		socket.fire('disconnect');
+		await vi.advanceTimersByTimeAsync(PASSIVE_DISCONNECT_GRACE_MS - 1);
+
+		expect(harness.mediasoup.removePeer).not.toHaveBeenCalled();
+		expect(stay.emitCalls.some((c) => c.event === 'participant_left')).toBe(
+			false,
+		);
+
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(harness.mediasoup.removePeer).toHaveBeenCalledWith(
+			'room-1',
+			'user-1',
+		);
+		expect(stay.emitCalls.some((c) => c.event === 'participant_left')).toBe(
+			true,
+		);
+	});
+
+	it('passive disconnect followed by rejoin within 30s cancels removal and keeps the existing peer', async () => {
+		vi.useFakeTimers();
+		const harness = createManager();
+
+		const stay = connectFullSocket(harness, {
+			id: 'sock-stay',
+			userId: 'stay-1',
+		});
+		emitJoin(stay, { userId: 'stay-1', name: 'Stay' });
+		await vi.advanceTimersByTimeAsync(0);
+
+		const firstSock = connectFullSocket(harness, {
+			id: 'sock-1',
+			userId: 'user-1',
+		});
+		emitJoin(firstSock, { userId: 'user-1', name: 'Alice' });
+		await vi.advanceTimersByTimeAsync(0);
+
+		(harness.mediasoup.removePeer as ReturnType<typeof vi.fn>).mockClear();
+		stay.emitCalls.length = 0;
+
+		firstSock.fire('disconnect');
+		await vi.advanceTimersByTimeAsync(10_000);
+
+		expect(harness.mediasoup.removePeer).not.toHaveBeenCalled();
+
+		const rejoinedSock = connectFullSocket(harness, {
+			id: 'sock-2',
+			userId: 'user-1',
+		});
+		emitJoin(rejoinedSock, { userId: 'user-1', name: 'Alice' });
+		await vi.advanceTimersByTimeAsync(PASSIVE_DISCONNECT_GRACE_MS);
+
+		expect(harness.mediasoup.removePeer).not.toHaveBeenCalled();
+		expect(stay.emitCalls.some((c) => c.event === 'participant_left')).toBe(
+			false,
+		);
+	});
+
+	it('kicked participant disconnects immediately without a 30s grace period', async () => {
+		vi.useFakeTimers();
+		const harness = createManager();
+
+		const host = connectFullSocket(harness, {
+			id: 'sock-host-kick',
+			userId: 'host-1',
+			isHost: true,
+		});
+		emitJoin(host, { userId: 'host-1', name: 'Host' });
+		await vi.advanceTimersByTimeAsync(0);
+
+		const target = connectFullSocket(harness, {
+			id: 'sock-target-kicked',
+			userId: 'target-1',
+		});
+		emitJoin(target, { userId: 'target-1', name: 'Target' });
+		await vi.advanceTimersByTimeAsync(0);
+		harness.io.socketsAdapterRooms.set('room-1', new Set([host.id, target.id]));
+
+		(harness.mediasoup.removePeer as ReturnType<typeof vi.fn>).mockClear();
+		host.emitCalls.length = 0;
+
+		host.fire('host_control', {
+			action: 'kick_participant',
+			targetParticipantId: 'target-1',
+		});
+		await vi.advanceTimersByTimeAsync(0);
+
+		target.fire('disconnect');
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(harness.mediasoup.removePeer).toHaveBeenCalledWith(
+			'room-1',
+			'target-1',
+		);
+		expect(host.emitCalls.some((c) => c.event === 'participant_left')).toBe(
+			true,
+		);
+	});
+
+	it('disconnect of a superseded socket does not remove the active reconnected peer, while disconnecting the newer socket starts the grace timer', async () => {
+		vi.useFakeTimers();
+		const harness = createManager();
+
+		const other = connectFullSocket(harness, {
+			id: 'sock-other',
+			userId: 'other-1',
+		});
+		emitJoin(other, { userId: 'other-1', name: 'Other' });
+		await vi.advanceTimersByTimeAsync(0);
+
+		const oldSock = connectFullSocket(harness, {
+			id: 'sock-old',
+			userId: 'user-1',
+		});
+		emitJoin(oldSock, { userId: 'user-1', name: 'Alice' });
+		await vi.advanceTimersByTimeAsync(0);
+
+		const newSock = connectFullSocket(harness, {
+			id: 'sock-new',
+			userId: 'user-1',
+		});
+		emitJoin(newSock, { userId: 'user-1', name: 'Alice' });
+		await vi.advanceTimersByTimeAsync(0);
+
+		(harness.mediasoup.removePeer as ReturnType<typeof vi.fn>).mockClear();
+		other.emitCalls.length = 0;
+
+		oldSock.fire('disconnect');
+		await vi.advanceTimersByTimeAsync(PASSIVE_DISCONNECT_GRACE_MS);
+
+		expect(harness.mediasoup.removePeer).not.toHaveBeenCalled();
+		expect(other.emitCalls.some((c) => c.event === 'participant_left')).toBe(
+			false,
+		);
+
+		newSock.fire('disconnect');
+		await vi.advanceTimersByTimeAsync(PASSIVE_DISCONNECT_GRACE_MS);
+
+		expect(harness.mediasoup.removePeer).toHaveBeenCalledWith(
+			'room-1',
+			'user-1',
+		);
+		expect(other.emitCalls.some((c) => c.event === 'participant_left')).toBe(
+			true,
+		);
 	});
 
 	it('host_control with mute_participant sends host_control_update to the target; non-host gets sfu_error and target gets nothing', async () => {

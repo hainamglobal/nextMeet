@@ -1,7 +1,8 @@
 import type { Server, Socket } from 'socket.io';
 import { loggers } from '../../utils/logger';
 import type { RateLimiter } from '../../utils/rateLimiter';
-import type { TypedSocket } from './Handler';
+import { publishPresence } from '../PresenceWebhook';
+import type { HandlerDeps, TypedSocket } from './Handler';
 
 export function isRealParticipant(participantId: string): boolean {
 	return !participantId.startsWith('preview-');
@@ -60,6 +61,53 @@ export function checkSocketRateLimits(
 	}
 
 	return userAllowed && ipAllowed;
+}
+
+export function cleanupRoomIfIdle(deps: HandlerDeps, roomId: string): void {
+	if (
+		deps.registry.isEmpty(roomId) &&
+		!deps.registry.hasPendingDisconnects(roomId)
+	) {
+		deps.registry.cleanupRoom(roomId);
+		void deps.mediasoup.closeRoom(roomId);
+	}
+}
+
+export async function finalizeParticipantDeparture(
+	deps: HandlerDeps,
+	socket: Pick<
+		Socket,
+		'meetingId' | 'site' | 'presenceHostName' | 'presenceCallbackUrl'
+	>,
+	roomId: string,
+	participantId: string,
+): Promise<void> {
+	await deps.mediasoup.removePeer(roomId, participantId);
+	void publishPresence(
+		deps.mediasoup,
+		roomId,
+		socket.meetingId,
+		socket.site,
+		socket.presenceHostName,
+		socket.presenceCallbackUrl,
+	);
+
+	if (isRealParticipant(participantId)) {
+		deps.registry.emitParticipantEvent(
+			roomId,
+			'participant_left',
+			participantId,
+		);
+	}
+
+	if (deps.registry.hasRaisedHand(roomId, participantId)) {
+		deps.registry.clearRaisedHand(roomId, participantId);
+		deps.registry.emitToFullAccessParticipants(roomId, 'hand_raised', {
+			participantId,
+			raised: false,
+			timestamp: new Date().toISOString(),
+		});
+	}
 }
 
 export function findSocketByParticipantId(

@@ -78,7 +78,27 @@ export class ParticipantManager {
 			console.warn(
 				`Participant ${normalizedId} already exists, updating instead of adding`,
 			);
-			return this.updateParticipant(normalizedId, participantData) || existing;
+			const updates: Record<string, unknown> = { ...participantData };
+			const userData = participantData.userData;
+			if (userData) {
+				if (userData.name !== undefined) {
+					updates.user_name = userData.name;
+					updates.initials = this.generateInitials(userData.name);
+				}
+				if (userData.avatar !== undefined) {
+					updates.avatar = userData.avatar;
+				}
+				if (userData.audio_enabled !== undefined) {
+					updates.audio_enabled = userData.audio_enabled;
+				}
+				if (userData.video_enabled !== undefined) {
+					updates.video_enabled = userData.video_enabled;
+				}
+				if (userData.is_guest !== undefined) {
+					updates.is_guest = userData.is_guest;
+				}
+			}
+			return this.updateParticipant(normalizedId, updates) || existing;
 		}
 
 		const participant: Participant = {

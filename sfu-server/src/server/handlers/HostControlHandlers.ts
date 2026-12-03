@@ -84,6 +84,7 @@ export function registerHostControlHandlers(deps: HandlerDeps) {
 						);
 						break;
 					case 'kick_participant':
+						targetSocket.explicitLeave = true;
 						targetSocket.emit('host_control_update', {
 							action,
 							targetParticipantId,

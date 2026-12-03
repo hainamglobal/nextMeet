@@ -9,6 +9,7 @@ import {
 import { useSocket } from "../socket";
 import audioNotificationManager from "../utils/audioNotifications";
 import { getErrorMessage } from "../utils/error";
+import { clearGuestSession, saveGuestSession } from "../utils/guestSession";
 import { SFUClient } from "../utils/SFUClient";
 import { SFUMeetingManager } from "../utils/SFUMeetingManager";
 import { useChatStore } from "./useChatStore";
@@ -156,9 +157,6 @@ export function useSFUConnection(deps: {
 		null,
 	);
 	let stabilityCheckTimeout: ReturnType<typeof setTimeout> | null = null;
-	let participantOfflineCheckInterval: ReturnType<typeof setInterval> | null = null;
-	const participantLastActive = new Map<string, number>();
-	const PARTICIPANT_TIMEOUT_MS = 30000; // 30 seconds
 
 	const handleParticipantJoined = (participant: Record<string, unknown>) => {
 		const participantName = participant?.user_name || participant?.user_id;
@@ -174,7 +172,6 @@ export function useSFUConnection(deps: {
 		}
 
 		participantStore.addParticipant(participant);
-		participantLastActive.set(participantId as string, Date.now());
 
 		audioNotificationManager.playJoinNotification(
 			participant.participantId as string,
@@ -213,7 +210,6 @@ export function useSFUConnection(deps: {
 		const participantName = participant?.user_name || participantId;
 
 		participantStore.removeParticipant(participantId);
-		participantLastActive.delete(participantId);
 
 		if (participantId === currentUser.currentUser.value?.user_id) {
 			return;
@@ -244,50 +240,6 @@ export function useSFUConnection(deps: {
 	) => {
 		if (participantId) {
 			participantStore.updateParticipant(participantId, updates || {});
-			participantLastActive.set(participantId, Date.now());
-		}
-	};
-
-	const checkOfflineParticipants = () => {
-		const now = Date.now();
-		const participantIds = Array.from(participantLastActive.keys());
-
-		for (const participantId of participantIds) {
-			const lastActive = participantLastActive.get(participantId) || 0;
-			const timeSinceLastActive = now - lastActive;
-
-			if (timeSinceLastActive > PARTICIPANT_TIMEOUT_MS) {
-				const participant = participantStore.participants[participantId] as
-					| Record<string, unknown>
-					| undefined;
-				const participantName = participant?.user_name || participantId;
-
-				console.warn(
-					`Participant ${participantId} offline for ${timeSinceLastActive}ms, removing...`,
-				);
-
-				participantStore.removeParticipant(participantId);
-				participantLastActive.delete(participantId);
-
-				if (participantId !== currentUser.currentUser.value?.user_id) {
-					const LucideUserIcon = defineAsyncComponent(
-						() => import("~icons/lucide/user"),
-					);
-
-					toast.create({
-						message: `${participantName} đã ngắt kết nối`,
-						icon: participant?.avatar
-							? h("img", {
-									src: participant.avatar as string,
-									class: "rounded-full",
-								})
-							: h(LucideUserIcon, {
-									class: "text-white",
-								}),
-						duration: 3,
-					});
-				}
-			}
 		}
 	};
 
@@ -381,6 +333,29 @@ export function useSFUConnection(deps: {
 				toast.error("Chủ phòng đã xóa bạn khỏi cuộc họp");
 				onHostKickedYou();
 			},
+			onSocketReconnected: async () => {
+				const manager = sfuManager.value;
+				if (!manager || !mediaState.localStream) return;
+				const videoTracks = mediaState.processedStream
+					? mediaState.processedStream.getVideoTracks()
+					: mediaState.localStream.getVideoTracks();
+				const audioTracks = mediaState.localStream.getAudioTracks();
+				const streamToPublish = new MediaStream([
+					...videoTracks,
+					...audioTracks,
+				]);
+				try {
+					await manager.publishMedia(streamToPublish, {
+						publishVideo: mediaState.isCameraOn,
+						publishAudio: mediaState.isMicOn,
+					});
+				} catch (error) {
+					console.warn(
+						"Failed to republish media after socket reconnect:",
+						(error as Error).message,
+					);
+				}
+			},
 		};
 	};
 
@@ -473,15 +448,6 @@ export function useSFUConnection(deps: {
 			socketDisconnected = !sfuClient.isConnected();
 			updateNetworkStatus();
 
-			// Start checking for offline participants every 5 seconds
-			if (participantOfflineCheckInterval) {
-				clearInterval(participantOfflineCheckInterval);
-			}
-			participantOfflineCheckInterval = setInterval(
-				checkOfflineParticipants,
-				5000,
-			);
-
 			if (isHost || isCohost || connectionState.isHost) {
 				fetchExistingWaitingRoomUsers();
 			}
@@ -549,6 +515,7 @@ export function useSFUConnection(deps: {
 
 				if (response.status === "rejected") {
 					stopGuestApprovalListener();
+					clearGuestSession(meetingId);
 					lobbyStore.isWaitingForApproval = false;
 					lobbyStore.isJoinRequestRejected = true;
 					toast.error("Chủ phòng đã từ chối yêu cầu tham gia của bạn");
@@ -600,6 +567,7 @@ export function useSFUConnection(deps: {
 			}
 
 			stopGuestApprovalListener();
+			clearGuestSession(meetingId);
 
 			lobbyStore.isJoinRequestRejected = true;
 			lobbyStore.isWaitingForApproval = false;
@@ -827,10 +795,12 @@ export function useSFUConnection(deps: {
 		try {
 			connectionState.connectionError = null;
 
-			sessionStorage.setItem("guest_id", joinResult.guest_id as string);
-			sessionStorage.setItem("guest_name", guestName);
-			sessionStorage.setItem("guest_meeting_id", meetingId);
-			sessionStorage.setItem("guest_status", joinResult.status as string);
+			saveGuestSession(
+				meetingId,
+				joinResult.guest_id as string,
+				guestName,
+				joinResult.status as string,
+			);
 
 			connectionState.guestId = joinResult.guest_id as string;
 			connectionState.guestAuthToken =
@@ -924,18 +894,28 @@ export function useSFUConnection(deps: {
 				clearTimeout(activeSpeakerTimeout.value);
 				activeSpeakerTimeout.value = null;
 			}
+			if (stabilityCheckTimeout) {
+				clearTimeout(stabilityCheckTimeout);
+				stabilityCheckTimeout = null;
+			}
 
 			audioNotificationManager.playLeaveNotification(true);
 
 			if (sfuManager.value) {
-				await sfuManager.value.cleanup();
+				await sfuManager.value.cleanup({ explicitLeave: true });
 			}
 
 			sfuManager.value = null;
+			clearGuestSession(meetingId);
+			participantStore.$reset();
+			connectionState.isSetupComplete = false;
 
 			onCallEnded();
 		} catch (error) {
 			console.error("Error ending call:", error);
+			clearGuestSession(meetingId);
+			participantStore.$reset();
+			connectionState.isSetupComplete = false;
 			onCallEnded();
 		}
 	};
@@ -992,19 +972,26 @@ export function useSFUConnection(deps: {
 		}
 	};
 
-	const handlePageLeave = () => {
+	const handlePageHide = () => {
+		cancelPendingJoinRequest();
+		if (sfuClient.isConnected()) {
+			sfuClient.disconnect();
+		}
+	};
+
+	const handleBeforeUnload = () => {
 		cancelPendingJoinRequest();
 	};
 
 	if (typeof window !== "undefined") {
-		window.addEventListener("pagehide", handlePageLeave);
-		window.addEventListener("beforeunload", handlePageLeave);
+		window.addEventListener("pagehide", handlePageHide);
+		window.addEventListener("beforeunload", handleBeforeUnload);
 	}
 
 	onUnmounted(async () => {
 		if (typeof window !== "undefined") {
-			window.removeEventListener("pagehide", handlePageLeave);
-			window.removeEventListener("beforeunload", handlePageLeave);
+			window.removeEventListener("pagehide", handlePageHide);
+			window.removeEventListener("beforeunload", handleBeforeUnload);
 		}
 
 		if (activeSpeakerTimeout.value) {
@@ -1015,11 +1002,6 @@ export function useSFUConnection(deps: {
 			clearTimeout(stabilityCheckTimeout);
 			stabilityCheckTimeout = null;
 		}
-		if (participantOfflineCheckInterval) {
-			clearInterval(participantOfflineCheckInterval);
-			participantOfflineCheckInterval = null;
-		}
-		participantLastActive.clear();
 
 		// Cancel any still-pending join request (e.g. user navigated away without
 		// clicking the "Leave waiting room" button)

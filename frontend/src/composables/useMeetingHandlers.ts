@@ -2,6 +2,7 @@ import { frappeRequest, toast } from "frappe-ui";
 import type { Ref } from "vue";
 import type { Router } from "vue-router";
 import { session } from "../data/session";
+import { clearGuestSession } from "../utils/guestSession";
 import type { TransportManager } from "../utils/media/TransportManager";
 import type { SFUClient } from "../utils/SFUClient";
 import type { ChatStore } from "./useChatStore";
@@ -152,6 +153,7 @@ export function useMeetingHandlers(deps: MeetingHandlersDeps) {
 		} catch (error) {
 			console.warn("Failed to cancel waiting room request:", error);
 		}
+		clearGuestSession(deps.meetingId);
 		deps.lobbyStore.isWaitingForApproval = false;
 		deps.lobbyStore.isJoinRequestRejected = false;
 		deps.lobbyStore.isInLobby = false;
@@ -166,6 +168,7 @@ export function useMeetingHandlers(deps: MeetingHandlersDeps) {
 				console.warn("Failed to cancel waiting room request:", error);
 			}
 		}
+		clearGuestSession(deps.meetingId);
 		deps.lobbyStore.isInLobby = false;
 		deps.lobbyStore.isWaitingForApproval = false;
 		deps.lobbyStore.lobbyParticipantCount = 0;
@@ -173,6 +176,7 @@ export function useMeetingHandlers(deps: MeetingHandlersDeps) {
 	};
 
 	const goHome = () => {
+		clearGuestSession(deps.meetingId);
 		deps.lobbyStore.isJoinRequestRejected = false;
 		deps.lobbyStore.isInLobby = false;
 		deps.router.push({ name: "Home" });
@@ -195,8 +199,7 @@ export function useMeetingHandlers(deps: MeetingHandlersDeps) {
 			deps.connectionState.guestAuthToken = null;
 			deps.connectionState.guestSfuUrl = null;
 			deps.connectionState.guestSfuPort = null;
-			sessionStorage.removeItem("guest_id");
-			sessionStorage.removeItem("guest_status");
+			clearGuestSession(deps.meetingId);
 			if (!session.isLoggedIn || deps.currentUser.currentUser.value?.is_guest) {
 				deps.currentUser.resetCurrentUser();
 			}

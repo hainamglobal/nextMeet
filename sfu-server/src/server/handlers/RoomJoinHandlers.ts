@@ -3,7 +3,12 @@ import type { UserData } from '../../types';
 import { loggers } from '../../utils/logger';
 import { publishPresence } from '../PresenceWebhook';
 import type { HandlerDeps } from './Handler';
-import { getRoomId, isRealParticipant } from './utils';
+import {
+	cleanupRoomIfIdle,
+	finalizeParticipantDeparture,
+	getRoomId,
+	isRealParticipant,
+} from './utils';
 
 export function registerRoomJoinHandlers(deps: HandlerDeps) {
 	async function handleJoinRoom(
@@ -41,6 +46,7 @@ export function registerRoomJoinHandlers(deps: HandlerDeps) {
 			socket.participantId = participantId;
 
 			if (socket.scope === 'full') {
+				deps.registry.cancelDisconnectTimer(scopedRoomId, participantId);
 				deps.registry.addFullAccessSocket(scopedRoomId, socket.id);
 				deps.registry.bindParticipantSocket(scopedRoomId, participantId, socket.id);
 				deps.mediasoup.addPeer(scopedRoomId, participantId, userData);
@@ -121,52 +127,52 @@ export function registerRoomJoinHandlers(deps: HandlerDeps) {
 			}
 		});
 
-		socket.on('leave_room', async (data = {}) => {
+		socket.on('leave_room', async (data, callback) => {
 			const roomId =
-				socket.roomId || (data.roomId ? getRoomId(socket) : undefined);
+				socket.roomId || (data?.roomId ? getRoomId(socket) : undefined);
 			const participantId = socket.participantId;
 			if (roomId && participantId) {
 				try {
 					// A delayed disconnect from an older connection must not remove a
 					// peer that has already reconnected with the same participant id.
-					if (!deps.registry.isCurrentParticipantSocket(roomId, participantId, socket.id)) {
+					if (
+						!deps.registry.isCurrentParticipantSocket(
+							roomId,
+							participantId,
+							socket.id,
+						)
+					) {
 						deps.registry.removeSocket(roomId, socket.id);
+						cleanupRoomIfIdle(deps, roomId);
+						if (typeof callback === 'function') callback({ success: true });
 						return;
 					}
-					await deps.mediasoup.removePeer(roomId, participantId);
-					void publishPresence(
-						deps.mediasoup,
+					socket.explicitLeave = true;
+					deps.registry.cancelDisconnectTimer(roomId, participantId);
+					deps.registry.removeSocket(roomId, socket.id);
+					await finalizeParticipantDeparture(
+						deps,
+						socket,
 						roomId,
-						socket.meetingId,
-						socket.site,
-						socket.presenceHostName,
-						socket.presenceCallbackUrl,
+						participantId,
 					);
-
-					if (isRealParticipant(participantId)) {
-						socket
-							.to(roomId)
-							.emit('participant_left', { roomId, participantId });
-					}
-
-					if (deps.registry.hasRaisedHand(roomId, participantId)) {
-						deps.registry.clearRaisedHand(roomId, participantId);
-						deps.registry.emitToFullAccessParticipants(roomId, 'hand_raised', {
-							participantId,
-							raised: false,
-							timestamp: new Date().toISOString(),
-						});
-					}
 
 					socket.leave(roomId);
 					socket.roomId = undefined;
+					cleanupRoomIfIdle(deps, roomId);
 					loggers.socketHandler.info('%s left room %s', participantId, roomId);
+					if (typeof callback === 'function') callback({ success: true });
 				} catch (e) {
 					loggers.socketHandler.warn(
 						'leave_room cleanup failed: %s',
 						(e as Error).message,
 					);
+					if (typeof callback === 'function') {
+						callback({ success: false, error: (e as Error).message });
+					}
 				}
+			} else if (typeof callback === 'function') {
+				callback({ success: true });
 			}
 		});
 	};

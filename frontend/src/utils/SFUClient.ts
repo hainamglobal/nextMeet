@@ -609,6 +609,24 @@ export class SFUClient {
 		});
 	}
 
+	async leaveRoom(timeoutMs = 500): Promise<void> {
+		if (!this.connected || !this.socket) {
+			return;
+		}
+		const roomId = this.connectionDetails.meetingId;
+		await new Promise<void>((resolve) => {
+			let settled = false;
+			const finish = () => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				resolve();
+			};
+			const timer = setTimeout(finish, timeoutMs);
+			this.socket?.emit("leave_room", roomId ? { roomId } : {}, finish);
+		});
+	}
+
 	// ==================== SIGNALING OPERATIONS ====================
 
 	sendWebRtcOffer(targetUser: unknown, signalData: unknown): void {

@@ -134,6 +134,7 @@ import { useMeetingPreviewPresence } from "../composables/useMeetingPreviewPrese
 import { session } from "../data/session";
 import FrappeMeetingLogo from "../icons/FrappeMeetingLogo.vue";
 import { getErrorMessage } from "../utils/error";
+import { getReusableGuestId } from "../utils/guestSession";
 import { getInitials } from "../utils/text";
 import MeetingAvatar from "./MeetingAvatar.vue";
 
@@ -190,9 +191,11 @@ const guestNameInputRef = ref<VideoElement | null>(null);
 const joinGuestAPI = createResource({
 	url: "meet.api.meeting.join_meeting_as_guest",
 	makeParams: () => {
+		const reusableGuestId = getReusableGuestId(props.meetingId);
 		return {
 			meeting_id: props.meetingId,
 			guest_name: guestName.value.trim(),
+			...(reusableGuestId ? { guest_id: reusableGuestId } : {}),
 			domain_entry: nextgrpDomainEntry.value || undefined,
 		};
 	},
