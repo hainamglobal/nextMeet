@@ -312,4 +312,39 @@ describe("setEventHandlers", () => {
 		expect(h1).toHaveBeenCalled();
 		expect(h2).toHaveBeenCalled();
 	});
+
+	it("deduplicates rejoining participant and normalizes userData fields", () => {
+		const pm = createManager();
+		const added = vi.fn();
+		const updated = vi.fn();
+		pm.setEventHandlers({
+			onParticipantAdded: added,
+			onParticipantUpdated: updated,
+		});
+
+		pm.addParticipant({
+			participantId: "p1",
+			userData: {
+				name: "Alice",
+				audio_enabled: true,
+				video_enabled: true,
+			},
+		});
+		pm.addParticipant({
+			participantId: "p1",
+			userData: {
+				name: "Alice Rejoined",
+				audio_enabled: false,
+				video_enabled: true,
+			},
+		});
+
+		expect(pm.getParticipantCount()).toBe(1);
+		expect(added).toHaveBeenCalledTimes(1);
+		expect(updated).toHaveBeenCalledTimes(1);
+		const p = pm.getParticipant("p1");
+		expect(p?.user_name).toBe("Alice Rejoined");
+		expect(p?.audio_enabled).toBe(false);
+		expect(p?.video_enabled).toBe(true);
+	});
 });

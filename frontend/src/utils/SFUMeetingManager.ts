@@ -160,12 +160,12 @@ export class SFUMeetingManager {
 		}
 	}
 
-	async disconnect(): Promise<void> {
-		return this.connectionManager.disconnect();
+	async disconnect(options?: { explicitLeave?: boolean }): Promise<void> {
+		return this.connectionManager.disconnect(options);
 	}
 
-	async cleanup(): Promise<void> {
-		await this.disconnect();
+	async cleanup(options?: { explicitLeave?: boolean }): Promise<void> {
+		await this.disconnect(options);
 
 		this.videoManager.cleanup();
 		this.participantManager.clear();

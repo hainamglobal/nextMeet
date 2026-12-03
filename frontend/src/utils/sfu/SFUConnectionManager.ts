@@ -54,6 +54,7 @@ export interface SFUEventHandlers {
 	onHostMutedYou?: () => void;
 	onHostKickedYou?: (data: unknown) => void;
 	onNetworkConnectionChange?: (disconnected: boolean) => void;
+	onSocketReconnected?: () => Promise<void> | void;
 }
 
 interface ConnectionManagerOptions {
@@ -79,6 +80,9 @@ export class SFUConnectionManager {
 	initialSyncInProgress = false;
 	bufferedProducerEvents: SFUProducerEvent[] = [];
 	eventHandlers: SFUEventHandlers = {};
+	private lastJoinUserData: unknown = null;
+	private lastJoinMediaState: unknown = null;
+	private reconnectInProgress = false;
 
 	constructor(options: ConnectionManagerOptions) {
 		this.sfuClient = options.sfuClient;
@@ -124,6 +128,8 @@ export class SFUConnectionManager {
 
 	async joinRoom(userData: unknown, mediaState: unknown): Promise<boolean> {
 		try {
+			this.lastJoinUserData = userData;
+			this.lastJoinMediaState = mediaState;
 			await this.sfuClient.joinRoom(this.meetingId ?? "", userData, mediaState);
 			console.log("Successfully joined room:", this.meetingId);
 			return true;
@@ -381,23 +387,7 @@ export class SFUConnectionManager {
 
 	private setupSFUEventHandlers(): void {
 		this.sfuClient.on("reconnect", () => {
-			console.log("Socket reconnected, syncing participants and transport...");
-			// Mark that we're in a reconnect state to prevent stale events from being processed
-			this.initialSyncInProgress = true;
-
-			this.recoveryManager.recoverTransportIce("socket_reconnect");
-			void this.syncParticipantsFromServer()
-				.then(() => {
-					console.log("Participant sync completed after reconnect");
-					// Now flush any buffered producer events that may have arrived during sync
-					void this.flushBufferedProducers();
-				})
-				.catch((error) => {
-					console.warn("Failed to resync participants after socket reconnect:", error);
-				})
-				.finally(() => {
-					this.initialSyncInProgress = false;
-				});
+			void this.handleSocketReconnect();
 		});
 
 		this.sfuClient.on("participant_joined", (data: ParticipantData) => {
@@ -405,6 +395,15 @@ export class SFUConnectionManager {
 			const joinedUserId = data.participantId || data.user_id || "";
 
 			if (joinedUserId && joinedUserId !== currentUserId) {
+				if (this.participantManager.hasParticipant(joinedUserId)) {
+					const staleConsumers =
+						this.mediaManager.consumerManager.cleanupParticipantConsumers(
+							joinedUserId,
+						);
+					for (const consumer of staleConsumers) {
+						this.mediaManager.processedConsumers.delete(consumer.id);
+					}
+				}
 				this.participantManager.addParticipant(data);
 			}
 		});
@@ -663,8 +662,50 @@ export class SFUConnectionManager {
 		);
 	}
 
-	async disconnect(): Promise<void> {
+	private async handleSocketReconnect(): Promise<void> {
+		if (this.reconnectInProgress) return;
+		this.reconnectInProgress = true;
+		this.initialSyncInProgress = true;
+
 		try {
+			console.log("Socket reconnected, rejoining room and syncing state...");
+			if (this.lastJoinUserData) {
+				await this.sfuClient.joinRoom(
+					this.meetingId ?? "",
+					this.lastJoinUserData,
+					this.lastJoinMediaState ?? {},
+				);
+				this.recoveryManager.reset();
+				this.mediaManager.cleanup();
+				this.transportManager.cleanup();
+				this.recoveryManager.setupTransportEventHandlers((disconnected) => {
+					this.eventHandlers.onNetworkConnectionChange?.(disconnected);
+				});
+				await this.initializeDevice();
+				await this.createReceiveTransport();
+				await this.eventHandlers.onSocketReconnected?.();
+			} else {
+				this.recoveryManager.recoverTransportIce("socket_reconnect");
+			}
+
+			await this.syncParticipantsFromServer();
+			await this.flushBufferedProducers();
+		} catch (error) {
+			console.warn(
+				"Failed to restore SFU session after socket reconnect:",
+				error,
+			);
+		} finally {
+			this.initialSyncInProgress = false;
+			this.reconnectInProgress = false;
+		}
+	}
+
+	async disconnect(options: { explicitLeave?: boolean } = {}): Promise<void> {
+		try {
+			if (options.explicitLeave && this.sfuClient?.isConnected?.()) {
+				await this.sfuClient.leaveRoom();
+			}
 			this.recoveryManager.reset();
 			this.mediaManager.cleanup();
 			this.transportManager?.cleanup?.();
@@ -683,5 +724,8 @@ export class SFUConnectionManager {
 		this.eventHandlers = {};
 		this.isConnected = false;
 		this.initialSyncInProgress = false;
+		this.lastJoinUserData = null;
+		this.lastJoinMediaState = null;
+		this.reconnectInProgress = false;
 	}
 }
