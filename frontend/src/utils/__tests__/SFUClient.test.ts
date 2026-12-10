@@ -483,3 +483,23 @@ describe("getConnectionStatus", () => {
 		expect(status.socketId).toBe("socket-id");
 	});
 });
+
+describe("emitLeaveRoom", () => {
+	it("does nothing when disconnected", () => {
+		const client = createClient();
+		client.connected = false;
+		client.connectionDetails.meetingId = "meet-1";
+		client.emitLeaveRoom();
+		expect(client.socket?.emit).not.toHaveBeenCalled();
+	});
+
+	it("emits leave_room with roomId synchronously when connected", () => {
+		const client = createClient();
+		client.connected = true;
+		client.connectionDetails.meetingId = "meet-1";
+		client.emitLeaveRoom();
+		expect(client.socket?.emit).toHaveBeenCalledWith("leave_room", {
+			roomId: "meet-1",
+		});
+	});
+});

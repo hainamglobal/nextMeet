@@ -609,6 +609,14 @@ export class SFUClient {
 		});
 	}
 
+	emitLeaveRoom(): void {
+		if (!this.connected || !this.socket) {
+			return;
+		}
+		const roomId = this.connectionDetails.meetingId;
+		this.socket.emit("leave_room", roomId ? { roomId } : {});
+	}
+
 	async leaveRoom(timeoutMs = 500): Promise<void> {
 		if (!this.connected || !this.socket) {
 			return;

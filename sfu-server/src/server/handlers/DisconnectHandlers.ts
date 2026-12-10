@@ -7,14 +7,15 @@ export const PASSIVE_DISCONNECT_GRACE_MS = 30_000;
 
 export function registerDisconnectHandlers(deps: HandlerDeps) {
 	return (socket: Socket) => {
-		socket.on('disconnect', async () => {
+		socket.on('disconnect', async (reason?: string) => {
 			deps.authManager.cleanupSocket(socket);
 
 			loggers.socketHandler.info(
-				'Disconnected: %s (User: %s, Scope: %s)',
+				'Disconnected: %s (User: %s, Scope: %s, Reason: %s)',
 				socket.id,
 				socket.participantId,
 				socket.scope,
+				reason ?? 'unknown',
 			);
 
 			const roomId = socket.roomId;
@@ -40,7 +41,11 @@ export function registerDisconnectHandlers(deps: HandlerDeps) {
 							return;
 						}
 
-						if (socket.explicitLeave) {
+						const isExplicitDisconnect =
+							Boolean(socket.explicitLeave) ||
+							reason === 'client namespace disconnect';
+
+						if (isExplicitDisconnect) {
 							deps.registry.cancelDisconnectTimer(roomId, participantId);
 							await finalizeParticipantDeparture(
 								deps,
@@ -49,9 +54,10 @@ export function registerDisconnectHandlers(deps: HandlerDeps) {
 								participantId,
 							);
 							loggers.socketHandler.info(
-								'Cleaned up user %s from room %s immediately (explicit leave/kick)',
+								'Cleaned up user %s from room %s immediately (explicit leave/kick, reason=%s)',
 								participantId,
 								roomId,
+								reason ?? 'unknown',
 							);
 							cleanupRoomIfIdle(deps, roomId);
 							return;
