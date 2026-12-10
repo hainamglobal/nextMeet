@@ -972,15 +972,20 @@ export function useSFUConnection(deps: {
 		}
 	};
 
-	const handlePageHide = () => {
+	const leaveSfuOnUnload = () => {
 		cancelPendingJoinRequest();
 		if (sfuClient.isConnected()) {
+			sfuClient.emitLeaveRoom();
 			sfuClient.disconnect();
 		}
 	};
 
+	const handlePageHide = () => {
+		leaveSfuOnUnload();
+	};
+
 	const handleBeforeUnload = () => {
-		cancelPendingJoinRequest();
+		leaveSfuOnUnload();
 	};
 
 	if (typeof window !== "undefined") {
@@ -1011,7 +1016,7 @@ export function useSFUConnection(deps: {
 		removeFrappeRealtimeEventListeners();
 
 		if (sfuManager.value) {
-			await sfuManager.value.cleanup();
+			await sfuManager.value.cleanup({ explicitLeave: true });
 		}
 		sfuManager.value = null;
 

@@ -603,6 +603,80 @@ describe('SocketHandlerManager characterization', () => {
 		);
 	});
 
+	it('client namespace disconnect removes the peer immediately without waiting for the 30s grace period', async () => {
+		vi.useFakeTimers();
+		const harness = createManager();
+
+		const stay = connectFullSocket(harness, {
+			id: 'sock-stay',
+			userId: 'stay-1',
+		});
+		emitJoin(stay, { userId: 'stay-1', name: 'Stay' });
+		await vi.advanceTimersByTimeAsync(0);
+
+		const socket = connectFullSocket(harness, {
+			id: 'sock-client-close',
+			userId: 'user-1',
+		});
+		emitJoin(socket);
+		await vi.advanceTimersByTimeAsync(0);
+
+		(harness.mediasoup.removePeer as ReturnType<typeof vi.fn>).mockClear();
+		stay.emitCalls.length = 0;
+
+		socket.fire('disconnect', 'client namespace disconnect');
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(harness.mediasoup.removePeer).toHaveBeenCalledTimes(1);
+		expect(harness.mediasoup.removePeer).toHaveBeenCalledWith(
+			'room-1',
+			'user-1',
+		);
+		expect(stay.emitCalls.some((c) => c.event === 'participant_left')).toBe(
+			true,
+		);
+	});
+
+	it('ping timeout disconnect keeps the 30s grace period before removing the peer', async () => {
+		vi.useFakeTimers();
+		const harness = createManager();
+
+		const stay = connectFullSocket(harness, {
+			id: 'sock-stay',
+			userId: 'stay-1',
+		});
+		emitJoin(stay, { userId: 'stay-1', name: 'Stay' });
+		await vi.advanceTimersByTimeAsync(0);
+
+		const socket = connectFullSocket(harness, {
+			id: 'sock-timeout',
+			userId: 'user-1',
+		});
+		emitJoin(socket);
+		await vi.advanceTimersByTimeAsync(0);
+
+		(harness.mediasoup.removePeer as ReturnType<typeof vi.fn>).mockClear();
+		stay.emitCalls.length = 0;
+
+		socket.fire('disconnect', 'ping timeout');
+		await vi.advanceTimersByTimeAsync(PASSIVE_DISCONNECT_GRACE_MS - 1);
+
+		expect(harness.mediasoup.removePeer).not.toHaveBeenCalled();
+		expect(stay.emitCalls.some((c) => c.event === 'participant_left')).toBe(
+			false,
+		);
+
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(harness.mediasoup.removePeer).toHaveBeenCalledWith(
+			'room-1',
+			'user-1',
+		);
+		expect(stay.emitCalls.some((c) => c.event === 'participant_left')).toBe(
+			true,
+		);
+	});
+
 	it('raise_hand round-trip: raised:true stores timestamp and broadcasts, raised:false clears the entry and broadcasts with raised:false', async () => {
 		const harness = createManager();
 		const socket = connectFullSocket(harness, {
