@@ -6,7 +6,7 @@ import frappe
 from frappe import _
 
 
-DEFAULT_BACKEND_URL = "https://meet.nextgrp.vn"
+DEFAULT_BACKEND_URL = "https://meet.hainamtech.vn"
 
 
 def get_backend_settings():

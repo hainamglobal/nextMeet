@@ -120,7 +120,7 @@ The integration implementation lives in NextGRP under `nextgrp.next_meet`: MTP c
 
 ```json
 {
-  "meet_backend_url": "https://meet.nextgrp.vn",
+  "meet_backend_url": "https://meet.hainamtech.vn",
   "meet_api_key": "<api-key>",
   "meet_api_secret": "<api-secret>"
 }
