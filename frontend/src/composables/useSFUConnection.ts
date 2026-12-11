@@ -975,6 +975,7 @@ export function useSFUConnection(deps: {
 	const leaveSfuOnUnload = () => {
 		cancelPendingJoinRequest();
 		if (sfuClient.isConnected()) {
+			sfuClient.sendLeaveBeacon();
 			sfuClient.emitLeaveRoom();
 			sfuClient.disconnect();
 		}

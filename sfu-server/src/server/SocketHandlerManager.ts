@@ -17,6 +17,11 @@ import { registerReactionHandlers } from './handlers/ReactionHandlers';
 import { registerRoomJoinHandlers } from './handlers/RoomJoinHandlers';
 import { registerRoomQueryHandlers } from './handlers/RoomQueryHandlers';
 import { registerScreenShareHandlers } from './handlers/ScreenShareHandlers';
+import {
+	cleanupRoomIfIdle,
+	finalizeParticipantDeparture,
+	findSocketByParticipantId,
+} from './handlers/utils';
 import { registerWebRtcTransportHandlers } from './handlers/WebRtcTransportHandlers';
 import { RoomRegistry } from './RoomRegistry';
 
@@ -27,6 +32,8 @@ export class SocketHandlerManager {
 	private registry: RoomRegistry;
 	private rateLimiter: RateLimiter;
 	private registerHandlers: ((socket: import('socket.io').Socket) => void)[];
+
+	private deps: HandlerDeps;
 
 	constructor(
 		io: Server<ClientToServerEvents, ServerToClientEvents>,
@@ -39,13 +46,14 @@ export class SocketHandlerManager {
 		this.rateLimiter = new RateLimiter();
 		this.registry = new RoomRegistry(io);
 
-		const deps: HandlerDeps = {
+		this.deps = {
 			io,
 			registry: this.registry,
 			mediasoup,
 			authManager,
 			rateLimiter: this.rateLimiter,
 		};
+		const deps = this.deps;
 
 		this.registerHandlers = [
 			registerAuthHandlers(deps),
@@ -95,5 +103,41 @@ export class SocketHandlerManager {
 				register(socket);
 			}
 		});
+	}
+
+	async handleHttpLeave(
+		roomId: string,
+		participantId: string,
+		meta: {
+			meetingId: string;
+			site?: string;
+			presenceHostName?: string;
+			presenceCallbackUrl?: string;
+		},
+	): Promise<void> {
+		this.registry.cancelDisconnectTimer(roomId, participantId);
+
+		const boundSocket = findSocketByParticipantId(
+			this.io,
+			roomId,
+			participantId,
+		);
+		if (boundSocket) {
+			boundSocket.explicitLeave = true;
+			this.registry.removeSocket(roomId, boundSocket.id);
+			boundSocket.leave(roomId);
+			boundSocket.roomId = undefined;
+			boundSocket.disconnect(true);
+		}
+
+		if (boundSocket || this.mediasoup.peerExistsInRoom(roomId, participantId)) {
+			await finalizeParticipantDeparture(
+				this.deps,
+				meta,
+				roomId,
+				participantId,
+			);
+			cleanupRoomIfIdle(this.deps, roomId);
+		}
 	}
 }

@@ -609,12 +609,77 @@ export class SFUClient {
 		});
 	}
 
+	sendLeaveBeacon(): void {
+		const { authToken, meetingId, sfuUrl } = this.connectionDetails;
+		if (!authToken || !sfuUrl) {
+			return;
+		}
+
+		let leaveUrl: string;
+		try {
+			const { origin, socketPath } = this.getSFUEndpoint();
+			const basePath = socketPath.replace(/\/socket\.io$/, "");
+			leaveUrl = `${origin}${basePath}/leave`;
+		} catch {
+			return;
+		}
+
+		const payload = JSON.stringify({
+			token: authToken,
+			...(meetingId ? { roomId: meetingId } : {}),
+		});
+
+		if (typeof fetch !== "undefined") {
+			void fetch(leaveUrl, {
+				method: "POST",
+				keepalive: true,
+				headers: {
+					"Content-Type": "text/plain;charset=UTF-8",
+				},
+				body: payload,
+			}).catch(() => {});
+			return;
+		}
+
+		if (typeof navigator !== "undefined" && navigator.sendBeacon) {
+			navigator.sendBeacon(leaveUrl, payload);
+		}
+	}
+
 	emitLeaveRoom(): void {
 		if (!this.connected || !this.socket) {
 			return;
 		}
 		const roomId = this.connectionDetails.meetingId;
-		this.socket.emit("leave_room", roomId ? { roomId } : {});
+		const payload = roomId ? { roomId } : {};
+
+		const engineTransport = (
+			this.socket as unknown as {
+				io?: {
+					engine?: {
+						transport?: {
+							writable?: boolean;
+							ws?: { readyState?: number; send?: (data: string) => void };
+						};
+					};
+				};
+			}
+		).io?.engine?.transport;
+
+		if (
+			engineTransport?.writable === false &&
+			engineTransport.ws?.readyState === 1 &&
+			typeof engineTransport.ws.send === "function"
+		) {
+			try {
+				engineTransport.ws.send(`42${JSON.stringify(["leave_room", payload])}`);
+				return;
+			} catch {
+				/* fallback to socket.emit */
+			}
+		}
+
+		this.socket.emit("leave_room", payload);
 	}
 
 	async leaveRoom(timeoutMs = 500): Promise<void> {

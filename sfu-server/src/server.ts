@@ -52,11 +52,16 @@ export class SFUServer {
 
 		this.mediasoup = new MediasoupManager();
 		this.authManager = new AuthManager(this.config.jwtSecret);
-		this.routeManager = new RouteManager(this.app, this.mediasoup, jwtSecret);
 		this.socketHandlerManager = new SocketHandlerManager(
 			this.io,
 			this.mediasoup,
 			this.authManager,
+		);
+		this.routeManager = new RouteManager(
+			this.app,
+			this.mediasoup,
+			jwtSecret,
+			this.socketHandlerManager,
 		);
 
 		this.setupMiddleware();
@@ -76,6 +81,7 @@ export class SFUServer {
 			next();
 		});
 		this.app.use(express.json());
+		this.app.use(express.text({ type: 'text/plain' }));
 	}
 
 	async start(): Promise<void> {

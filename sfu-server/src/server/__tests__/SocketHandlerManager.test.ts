@@ -677,6 +677,45 @@ describe('SocketHandlerManager characterization', () => {
 		);
 	});
 
+	it('handleHttpLeave cancels pending passive disconnect timer and removes peer immediately', async () => {
+		vi.useFakeTimers();
+		const harness = createManager();
+
+		const stay = connectFullSocket(harness, {
+			id: 'sock-stay-http',
+			userId: 'stay-1',
+		});
+		emitJoin(stay, { userId: 'stay-1', name: 'Stay' });
+		await vi.advanceTimersByTimeAsync(0);
+
+		const socket = connectFullSocket(harness, {
+			id: 'sock-http-leave',
+			userId: 'user-1',
+		});
+		emitJoin(socket);
+		await vi.advanceTimersByTimeAsync(0);
+
+		(harness.mediasoup.removePeer as ReturnType<typeof vi.fn>).mockClear();
+		stay.emitCalls.length = 0;
+
+		socket.fire('disconnect', 'transport close');
+		await vi.advanceTimersByTimeAsync(500);
+		expect(harness.mediasoup.removePeer).not.toHaveBeenCalled();
+
+		await harness.manager.handleHttpLeave('room-1', 'user-1', {
+			meetingId: 'room-1',
+		});
+
+		expect(harness.mediasoup.removePeer).toHaveBeenCalledTimes(1);
+		expect(harness.mediasoup.removePeer).toHaveBeenCalledWith(
+			'room-1',
+			'user-1',
+		);
+		expect(stay.emitCalls.some((c) => c.event === 'participant_left')).toBe(
+			true,
+		);
+	});
+
 	it('raise_hand round-trip: raised:true stores timestamp and broadcasts, raised:false clears the entry and broadcasts with raised:false', async () => {
 		const harness = createManager();
 		const socket = connectFullSocket(harness, {
