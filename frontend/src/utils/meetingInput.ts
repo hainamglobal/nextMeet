@@ -7,7 +7,7 @@ export interface ParsedMeetingInput {
 
 export function parseMeetingInput(
 	value: string,
-	baseUrl = "https://meet.nextgrp.vn/meet/",
+	baseUrl = "https://meet.hainamtech.vn/meet/",
 ): ParsedMeetingInput | null {
 	const input = value.trim();
 	if (MEETING_ID_PATTERN.test(input)) {

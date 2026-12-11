@@ -12,7 +12,7 @@ describe("parseMeetingInput", () => {
 	it("extracts a meeting code from a full Meet link and keeps its context", () => {
 		expect(
 			parseMeetingInput(
-				"https://meet.nextgrp.vn/meet/abcd-efgh-ijkl#nextgrp_name=Member&nextgrp_entry=entry-1",
+				"https://meet.hainamtech.vn/meet/abcd-efgh-ijkl#nextgrp_name=Member&nextgrp_entry=entry-1",
 			),
 		).toEqual({
 			meetingId: "abcd-efgh-ijkl",
@@ -21,7 +21,7 @@ describe("parseMeetingInput", () => {
 	});
 
 	it("accepts a pasted host and a relative Meet link", () => {
-		expect(parseMeetingInput("meet.nextgrp.vn/meet/abcd-efgh-ijkl")?.meetingId).toBe(
+		expect(parseMeetingInput("meet.hainamtech.vn/meet/abcd-efgh-ijkl")?.meetingId).toBe(
 			"abcd-efgh-ijkl",
 		);
 		expect(parseMeetingInput("/meet/abcd-efgh-ijkl")?.meetingId).toBe(
@@ -31,6 +31,6 @@ describe("parseMeetingInput", () => {
 
 	it("rejects non-Meet links and malformed codes", () => {
 		expect(parseMeetingInput("https://example.com/some/page")).toBeNull();
-		expect(parseMeetingInput("https://meet.nextgrp.vn/meet/not-a-code")).toBeNull();
+		expect(parseMeetingInput("https://meet.hainamtech.vn/meet/not-a-code")).toBeNull();
 	});
 });

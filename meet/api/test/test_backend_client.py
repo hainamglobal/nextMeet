@@ -10,7 +10,7 @@ class TestMeetBackendClient(TestCase):
 	def setUp(self):
 		self.client = MeetBackendClient(
 			{
-				"base_url": "https://meet.nextgrp.vn",
+				"base_url": "https://meet.hainamtech.vn",
 				"api_key": "test-key",
 				"api_secret": "test-secret",
 			}
@@ -26,7 +26,7 @@ class TestMeetBackendClient(TestCase):
 
 		self.assertEqual(result, "meeting-id")
 		post.assert_called_once_with(
-			"https://meet.nextgrp.vn/api/method/meet.api.meeting.create",
+			"https://meet.hainamtech.vn/api/method/meet.api.meeting.create",
 			json={"meeting_title": "Review"},
 			headers={"Authorization": "token test-key:test-secret"},
 			timeout=(3.05, 15),
