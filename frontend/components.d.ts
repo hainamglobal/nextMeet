@@ -49,6 +49,7 @@ declare module 'vue' {
     LucidePlus: typeof import('~icons/lucide/plus')['default']
     LucideSearch: typeof import('~icons/lucide/search')['default']
     LucideSettings: typeof import('~icons/lucide/settings')['default']
+    LucideShield: typeof import('~icons/lucide/shield')['default']
     LucideSmile: typeof import('~icons/lucide/smile')['default']
     LucideUserCheck: typeof import('~icons/lucide/user-check')['default']
     LucideUserMinus: typeof import('~icons/lucide/user-minus')['default']

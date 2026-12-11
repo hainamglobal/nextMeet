@@ -503,3 +503,35 @@ describe("emitLeaveRoom", () => {
 		});
 	});
 });
+
+describe("sendLeaveBeacon", () => {
+	it("sends keepalive POST /leave with token and roomId", () => {
+		const client = createClient();
+		client.connectionDetails.authToken = "jwt-token";
+		client.connectionDetails.meetingId = "meet-1";
+		client.connectionDetails.sfuUrl = "https://sfu.example.com/sfu";
+
+		const fetchMock = vi.fn().mockResolvedValue({});
+		vi.stubGlobal("fetch", fetchMock);
+
+		try {
+			client.sendLeaveBeacon();
+			expect(fetchMock).toHaveBeenCalledWith(
+				"https://sfu.example.com/sfu/leave",
+				expect.objectContaining({
+					method: "POST",
+					keepalive: true,
+					headers: {
+						"Content-Type": "text/plain;charset=UTF-8",
+					},
+					body: JSON.stringify({
+						token: "jwt-token",
+						roomId: "meet-1",
+					}),
+				}),
+			);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+});
