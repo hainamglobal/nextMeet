@@ -356,6 +356,12 @@ export function useSFUConnection(deps: {
 					);
 				}
 			},
+			onSessionExpired: (reason?: string) => {
+				toast.error(
+					reason || "Bạn đã rời khỏi cuộc họp do mất kết nối quá 30 giây",
+				);
+				void endCall({ explicitLeave: false });
+			},
 		};
 	};
 
@@ -886,7 +892,7 @@ export function useSFUConnection(deps: {
 		}
 	};
 
-	const endCall = async () => {
+	const endCall = async (options: { explicitLeave?: boolean } = {}) => {
 		try {
 			stopGuestApprovalListener();
 
@@ -902,20 +908,30 @@ export function useSFUConnection(deps: {
 			audioNotificationManager.playLeaveNotification(true);
 
 			if (sfuManager.value) {
-				await sfuManager.value.cleanup({ explicitLeave: true });
+				await sfuManager.value.cleanup({
+					explicitLeave: options.explicitLeave ?? true,
+				});
 			}
 
 			sfuManager.value = null;
+			socketDisconnected = false;
+			transportDisconnected = false;
+			browserOffline = false;
 			clearGuestSession(meetingId);
 			participantStore.$reset();
 			connectionState.isSetupComplete = false;
+			updateNetworkStatus();
 
 			onCallEnded();
 		} catch (error) {
 			console.error("Error ending call:", error);
+			socketDisconnected = false;
+			transportDisconnected = false;
+			browserOffline = false;
 			clearGuestSession(meetingId);
 			participantStore.$reset();
 			connectionState.isSetupComplete = false;
+			updateNetworkStatus();
 			onCallEnded();
 		}
 	};

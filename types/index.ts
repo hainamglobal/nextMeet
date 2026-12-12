@@ -1,4 +1,4 @@
-export type SFUScope = "presence-preview" | "full";
+export type SFUScope = 'presence-preview' | 'full';
 
 export interface UserData {
 	name: string;
@@ -30,16 +30,16 @@ export interface PreviewParticipantInfo {
 	};
 }
 
-export type MediaControlAction = "mute" | "unmute" | "video_off" | "video_on";
+export type MediaControlAction = 'mute' | 'unmute' | 'video_off' | 'video_on';
 
 export type HostControlAction =
-	| "mute_participant"
-	| "kick_participant"
-	| "lower_hand";
+	| 'mute_participant'
+	| 'kick_participant'
+	| 'lower_hand';
 
 export interface ScreenShareData {
 	streamId?: string;
-	kind?: "video";
+	kind?: 'video';
 	isScreen?: boolean;
 	[key: string]: unknown;
 }
@@ -78,7 +78,7 @@ export interface ParticipantLeftEvent {
 	participantId: string;
 }
 
-export type ProducerKind = "audio" | "video";
+export type ProducerKind = 'audio' | 'video';
 
 export interface ProducerCreatedEvent {
 	roomId: string;
@@ -141,7 +141,7 @@ export interface AuthExpiredEvent {
 
 export interface NetworkQualityUpdateEvent {
 	participantId: string;
-	quality: "good" | "poor" | "critical";
+	quality: 'good' | 'poor' | 'critical';
 }
 
 export interface HandRaisedEvent {
@@ -167,10 +167,11 @@ export interface JoinRoomRequest {
 	roomId: string;
 	userData: UserData;
 	mediaState: MediaState;
+	isReconnect?: boolean;
 }
 
 export interface CreateWebRtcTransportRequest {
-	direction: "send" | "recv";
+	direction: 'send' | 'recv';
 }
 
 export interface MediaControlRequest {
@@ -183,7 +184,7 @@ export interface HostControlRequest {
 }
 
 export interface ScreenShareRequest {
-	action: "start_share" | "stop_share";
+	action: 'start_share' | 'stop_share';
 	shareData?: ScreenShareData;
 }
 
@@ -221,7 +222,7 @@ export interface PresenceTokenResponse {
 
 export interface PresenceParticipant extends PreviewParticipantInfo {
 	user_id?: string;
-	info: PreviewParticipantInfo["info"] & {
+	info: PreviewParticipantInfo['info'] & {
 		userId?: string;
 		audio_enabled?: boolean;
 		video_enabled?: boolean;

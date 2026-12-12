@@ -461,6 +461,19 @@ describe("setupDefaultHandlers", () => {
 		expect(client.connected).toBe(true);
 	});
 
+	it("connect handler invokes registered reconnect callback after disconnect", () => {
+		const client = createClient();
+		const reconnectCb = vi.fn();
+		client.on("reconnect", reconnectCb);
+		client.connected = false;
+
+		const connectHandler = client.eventHandlers.get("connect");
+		connectHandler();
+
+		expect(client.connected).toBe(true);
+		expect(reconnectCb).toHaveBeenCalledTimes(1);
+	});
+
 	it("disconnect handler sets connected to false", () => {
 		const client = createClient();
 		client.connected = true;

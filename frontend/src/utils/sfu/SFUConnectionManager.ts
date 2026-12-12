@@ -55,6 +55,7 @@ export interface SFUEventHandlers {
 	onHostKickedYou?: (data: unknown) => void;
 	onNetworkConnectionChange?: (disconnected: boolean) => void;
 	onSocketReconnected?: () => Promise<void> | void;
+	onSessionExpired?: (reason?: string) => void;
 }
 
 interface ConnectionManagerOptions {
@@ -674,6 +675,7 @@ export class SFUConnectionManager {
 					this.meetingId ?? "",
 					this.lastJoinUserData,
 					this.lastJoinMediaState ?? {},
+					{ isReconnect: true },
 				);
 				this.recoveryManager.reset();
 				this.mediaManager.cleanup();
@@ -691,6 +693,12 @@ export class SFUConnectionManager {
 			await this.syncParticipantsFromServer();
 			await this.flushBufferedProducers();
 		} catch (error) {
+			const err = error as Error & { code?: string };
+			if (err?.code === "RECONNECT_EXPIRED") {
+				console.warn("SFU session expired after disconnect:", err.message);
+				this.eventHandlers.onSessionExpired?.(err.message);
+				return;
+			}
 			console.warn(
 				"Failed to restore SFU session after socket reconnect:",
 				error,
