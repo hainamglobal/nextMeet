@@ -26,6 +26,7 @@ interface ConnectionStatus {
 interface SFUResponse {
 	success: boolean;
 	error?: string;
+	code?: string;
 	[key: string]: unknown;
 }
 
@@ -89,6 +90,12 @@ interface SFUParticipantsResponse {
 
 type SFUEventHandler = (...args: unknown[]) => void;
 
+const MANAGER_EVENTS = new Set([
+	"reconnect_attempt",
+	"reconnect_error",
+	"reconnect_failed",
+]);
+
 export class SFUClient {
 	socket: Socket | null;
 	connected: boolean;
@@ -96,6 +103,7 @@ export class SFUClient {
 	eventHandlers: Map<string, SFUEventHandler>;
 	isRefreshingToken: boolean;
 	tokenRefreshTimer: ReturnType<typeof setTimeout> | null;
+	private defaultReconnectHandler: SFUEventHandler | null;
 
 	constructor() {
 		this.socket = null;
@@ -112,6 +120,7 @@ export class SFUClient {
 		this.eventHandlers = new Map();
 		this.isRefreshingToken = false;
 		this.tokenRefreshTimer = null;
+		this.defaultReconnectHandler = null;
 		this.setupDefaultHandlers();
 	}
 
@@ -374,9 +383,27 @@ export class SFUClient {
 	// ==================== EVENT HANDLING ====================
 
 	setupDefaultHandlers(): void {
+		const defaultReconnectHandler: SFUEventHandler = (
+			attemptNumber: unknown,
+		) => {
+			console.log(`SFU reconnected after ${attemptNumber} attempts`);
+			this.connected = true;
+		};
+		this.defaultReconnectHandler = defaultReconnectHandler;
+
 		const defaultHandlers: Record<string, SFUEventHandler> = {
 			connect: () => {
+				const wasConnected = this.connected;
 				this.connected = true;
+				if (!wasConnected) {
+					const reconnectHandler = this.eventHandlers.get("reconnect");
+					if (
+						reconnectHandler &&
+						reconnectHandler !== this.defaultReconnectHandler
+					) {
+						reconnectHandler(1);
+					}
+				}
 			},
 			disconnect: () => {
 				this.connected = false;
@@ -385,10 +412,7 @@ export class SFUClient {
 				console.error("SFU connection error:", error);
 				this.connected = false;
 			},
-			reconnect: (attemptNumber: unknown) => {
-				console.log(`SFU reconnected after ${attemptNumber} attempts`);
-				this.connected = true;
-			},
+			reconnect: defaultReconnectHandler,
 			reconnect_error: (error: unknown) => {
 				console.error("SFU reconnection failed:", error);
 			},
@@ -436,19 +460,46 @@ export class SFUClient {
 
 	registerEventHandlers(): void {
 		for (const [event, handler] of this.eventHandlers.entries()) {
+			if (event === "reconnect") {
+				continue;
+			}
+			if (MANAGER_EVENTS.has(event)) {
+				this.socket?.io?.on(
+					event as "reconnect_attempt" | "reconnect_error" | "reconnect_failed",
+					handler,
+				);
+				continue;
+			}
 			this.socket?.on(event, handler);
 		}
 	}
 
 	on(event: string, handler: SFUEventHandler): void {
 		this.eventHandlers.set(event, handler);
+		if (event === "reconnect") {
+			return;
+		}
+		if (MANAGER_EVENTS.has(event)) {
+			this.socket?.io?.on(
+				event as "reconnect_attempt" | "reconnect_error" | "reconnect_failed",
+				handler,
+			);
+			return;
+		}
 		this.socket?.on(event, handler);
 	}
 
 	off(event: string): void {
 		const handler = this.eventHandlers.get(event);
 		if (handler) {
-			this.socket?.off(event, handler);
+			if (MANAGER_EVENTS.has(event)) {
+				this.socket?.io?.off(
+					event as "reconnect_attempt" | "reconnect_error" | "reconnect_failed",
+					handler,
+				);
+			} else if (event !== "reconnect") {
+				this.socket?.off(event, handler);
+			}
 		}
 		this.eventHandlers.delete(event);
 	}
@@ -601,11 +652,13 @@ export class SFUClient {
 		roomId: string,
 		userData: unknown,
 		mediaState: unknown,
+		options: { isReconnect?: boolean } = {},
 	): Promise<unknown> {
 		return this.sendRequest("join_room", {
 			roomId,
 			userData,
 			mediaState,
+			...(options.isReconnect ? { isReconnect: true } : {}),
 		});
 	}
 
@@ -784,7 +837,12 @@ export class SFUClient {
 				if (response.success) {
 					resolve(response);
 				} else {
-					const error = new Error(response.error || `Request failed: ${event}`);
+					const error = new Error(
+						response.error || `Request failed: ${event}`,
+					) as Error & { code?: string };
+					if (typeof response.code === "string") {
+						error.code = response.code;
+					}
 					console.error(`SFU request failed (${event}):`, response.error);
 					reject(error);
 				}

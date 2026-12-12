@@ -13,9 +13,14 @@ import {
 export function registerRoomJoinHandlers(deps: HandlerDeps) {
 	async function handleJoinRoom(
 		socket: Socket,
-		data: { roomId: string; participantId: string; userData: UserData },
+		data: {
+			roomId: string;
+			participantId: string;
+			userData: UserData;
+			isReconnect?: boolean;
+		},
 	): Promise<void> {
-		const { roomId, participantId, userData } = data;
+		const { roomId, participantId, userData, isReconnect } = data;
 
 		try {
 			if (socket.meetingId && socket.meetingId !== roomId) {
@@ -25,6 +30,18 @@ export function registerRoomJoinHandlers(deps: HandlerDeps) {
 			}
 
 			const scopedRoomId = getRoomId(socket);
+
+			if (
+				isReconnect &&
+				socket.scope === 'full' &&
+				!deps.mediasoup.peerExistsInRoom(scopedRoomId, participantId)
+			) {
+				const expiredError = new Error(
+					'Phiên kết nối cuộc họp đã hết hạn do mất mạng quá 30 giây. Bạn đã rời khỏi phòng họp.',
+				) as Error & { code?: string };
+				expiredError.code = 'RECONNECT_EXPIRED';
+				throw expiredError;
+			}
 
 			await deps.mediasoup.createRoom(
 				scopedRoomId,
@@ -48,7 +65,11 @@ export function registerRoomJoinHandlers(deps: HandlerDeps) {
 			if (socket.scope === 'full') {
 				deps.registry.cancelDisconnectTimer(scopedRoomId, participantId);
 				deps.registry.addFullAccessSocket(scopedRoomId, socket.id);
-				deps.registry.bindParticipantSocket(scopedRoomId, participantId, socket.id);
+				deps.registry.bindParticipantSocket(
+					scopedRoomId,
+					participantId,
+					socket.id,
+				);
 				deps.mediasoup.addPeer(scopedRoomId, participantId, userData);
 				void publishPresence(
 					deps.mediasoup,
@@ -104,10 +125,11 @@ export function registerRoomJoinHandlers(deps: HandlerDeps) {
 	return (socket: Socket) => {
 		socket.on('join_room', async (data, callback) => {
 			try {
-				const { roomId, userData, mediaState } = data;
+				const { roomId, userData, mediaState, isReconnect } = data;
 				await handleJoinRoom(socket, {
 					roomId,
 					participantId: socket.userId,
+					isReconnect: Boolean(isReconnect),
 					userData: {
 						name: userData.name,
 						userId: userData.userId,
@@ -119,11 +141,13 @@ export function registerRoomJoinHandlers(deps: HandlerDeps) {
 				});
 				callback({ success: true });
 			} catch (error) {
-				loggers.socketHandler.error(
-					'Error joining room: %s',
-					(error as Error).message,
-				);
-				callback({ success: false, error: (error as Error).message });
+				const err = error as Error & { code?: string };
+				loggers.socketHandler.error('Error joining room: %s', err.message);
+				callback({
+					success: false,
+					error: err.message,
+					...(err.code ? { code: err.code } : {}),
+				});
 			}
 		});
 

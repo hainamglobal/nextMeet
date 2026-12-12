@@ -716,6 +716,69 @@ describe('SocketHandlerManager characterization', () => {
 		);
 	});
 
+	it('join_room with isReconnect:true rejects with RECONNECT_EXPIRED when peer was already removed after 30s grace period', async () => {
+		vi.useFakeTimers();
+		const harness = createManager();
+
+		const stay = connectFullSocket(harness, {
+			id: 'sock-stay-reconn',
+			userId: 'stay-1',
+		});
+		emitJoin(stay, { userId: 'stay-1', name: 'Stay' });
+		await vi.advanceTimersByTimeAsync(0);
+
+		const firstSock = connectFullSocket(harness, {
+			id: 'sock-drop-1',
+			userId: 'user-1',
+		});
+		emitJoin(firstSock, { userId: 'user-1', name: 'Alice' });
+		await vi.advanceTimersByTimeAsync(0);
+
+		firstSock.fire('disconnect', 'transport close');
+		await vi.advanceTimersByTimeAsync(PASSIVE_DISCONNECT_GRACE_MS);
+
+		(
+			harness.mediasoup.peerExistsInRoom as ReturnType<typeof vi.fn>
+		).mockReturnValue(false);
+		(harness.mediasoup.addPeer as ReturnType<typeof vi.fn>).mockClear();
+		stay.emitCalls.length = 0;
+
+		const lateSock = connectFullSocket(harness, {
+			id: 'sock-late',
+			userId: 'user-1',
+		});
+		let joinResponse: unknown = null;
+		lateSock.fire(
+			'join_room',
+			{
+				roomId: 'room-1',
+				isReconnect: true,
+				userData: {
+					name: 'Alice',
+					userId: 'user-1',
+					avatar: '',
+					is_guest: false,
+				},
+				mediaState: { audio_enabled: true, video_enabled: true },
+			},
+			(res: unknown) => {
+				joinResponse = res;
+			},
+		);
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(joinResponse).toEqual(
+			expect.objectContaining({
+				success: false,
+				code: 'RECONNECT_EXPIRED',
+			}),
+		);
+		expect(harness.mediasoup.addPeer).not.toHaveBeenCalled();
+		expect(stay.emitCalls.some((c) => c.event === 'participant_joined')).toBe(
+			false,
+		);
+	});
+
 	it('raise_hand round-trip: raised:true stores timestamp and broadcasts, raised:false clears the entry and broadcasts with raised:false', async () => {
 		const harness = createManager();
 		const socket = connectFullSocket(harness, {
