@@ -360,6 +360,7 @@ export function useSFUConnection(deps: {
 				toast.error(
 					reason || "Bạn đã rời khỏi cuộc họp do mất kết nối quá 30 giây",
 				);
+				onCallEnded();
 				void endCall({ explicitLeave: false });
 			},
 		};
