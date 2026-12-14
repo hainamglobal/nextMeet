@@ -5,7 +5,11 @@ const mockSocket = vi.hoisted(() => ({
 	auth: {} as Record<string, unknown>,
 	connected: false,
 	id: "socket-id",
-	io: { opts: {} as Record<string, unknown> },
+	io: {
+		opts: {} as Record<string, unknown>,
+		on: vi.fn(),
+		off: vi.fn(),
+	},
 	disconnect: vi.fn(),
 	emit: vi.fn(),
 	on: vi.fn(),
@@ -28,6 +32,8 @@ beforeEach(() => {
 	mockSocket.auth = {};
 	mockSocket.connected = false;
 	mockSocket.io.opts = {};
+	mockSocket.io.on = vi.fn();
+	mockSocket.io.off = vi.fn();
 	mockSocket.disconnect = vi.fn();
 	mockSocket.emit = vi.fn();
 	mockSocket.on = vi.fn();
@@ -187,6 +193,52 @@ describe("sendRequest", () => {
 			cb({ success: false, error: "nope" }),
 		);
 		await expect(client.sendRequest("test", {})).rejects.toThrow("nope");
+	});
+
+	it("preserves error code from failed responses", async () => {
+		const client = createClient();
+		client.connected = true;
+		mockSocket.emit = vi.fn((_event, _data, cb) =>
+			cb({
+				success: false,
+				error: "session expired",
+				code: "RECONNECT_EXPIRED",
+			}),
+		);
+		await expect(client.sendRequest("join_room", {})).rejects.toMatchObject({
+			message: "session expired",
+			code: "RECONNECT_EXPIRED",
+		});
+	});
+
+	it("rejects when the server does not ack before timeout", async () => {
+		const client = createClient();
+		client.connected = true;
+		mockSocket.emit = vi.fn();
+		const pending = expect(client.sendRequest("join_room", {})).rejects.toThrow(
+			"Request timeout: join_room",
+		);
+		await vi.advanceTimersByTimeAsync(20_000);
+		await pending;
+	});
+});
+
+describe("joinRoom", () => {
+	it("sends isReconnect on the join_room payload", async () => {
+		const client = createClient();
+		client.connected = true;
+		mockSocket.emit = vi.fn((_event, _data, cb) => cb({ success: true }));
+		await client.joinRoom("room-1", { name: "A" }, { audio_enabled: true }, {
+			isReconnect: true,
+		});
+		expect(mockSocket.emit).toHaveBeenCalledWith(
+			"join_room",
+			expect.objectContaining({
+				roomId: "room-1",
+				isReconnect: true,
+			}),
+			expect.any(Function),
+		);
 	});
 });
 
@@ -413,8 +465,10 @@ describe("disconnect", () => {
 			tokenExpiresAt: 100,
 			codecStrategy: "svc",
 		};
+		client.hasCompletedInitialConnection = true;
 		client.disconnect();
 		expect(client.connected).toBe(false);
+		expect(client.hasCompletedInitialConnection).toBe(false);
 		expect(client.connectionDetails.authToken).toBeNull();
 		expect(client.connectionDetails.meetingId).toBeNull();
 	});
@@ -465,6 +519,7 @@ describe("setupDefaultHandlers", () => {
 		const client = createClient();
 		const reconnectCb = vi.fn();
 		client.on("reconnect", reconnectCb);
+		client.hasCompletedInitialConnection = true;
 		client.connected = false;
 
 		const connectHandler = client.eventHandlers.get("connect");
@@ -472,6 +527,33 @@ describe("setupDefaultHandlers", () => {
 
 		expect(client.connected).toBe(true);
 		expect(reconnectCb).toHaveBeenCalledTimes(1);
+	});
+
+	it("connect handler still triggers reconnect when connected stayed true", () => {
+		const client = createClient();
+		const reconnectCb = vi.fn();
+		client.on("reconnect", reconnectCb);
+		client.hasCompletedInitialConnection = true;
+		client.connected = true;
+
+		const connectHandler = client.eventHandlers.get("connect");
+		connectHandler();
+
+		expect(reconnectCb).toHaveBeenCalledTimes(1);
+	});
+
+	it("connect handler does not treat the initial connection as a reconnect", () => {
+		const client = createClient();
+		const reconnectCb = vi.fn();
+		client.on("reconnect", reconnectCb);
+		client.hasCompletedInitialConnection = false;
+		client.connected = false;
+
+		const connectHandler = client.eventHandlers.get("connect");
+		connectHandler();
+
+		expect(client.connected).toBe(true);
+		expect(reconnectCb).not.toHaveBeenCalled();
 	});
 
 	it("disconnect handler sets connected to false", () => {

@@ -820,11 +820,15 @@ def _relay_mtp_invitation_event(
         invited_by_name: str = "",
         title: str = "",
         invitation_status: str | None = None,
+        invitation_type: str = "Participant",
+        invitation_state: str = "invented",
 ):
         """Relay invitation events to the registered NextGRP site."""
         host_name = (host_name or "").strip().lower().rstrip(".")
         invitee_email = (invitee_email or "").strip().lower()
         invited_by = (invited_by or "").strip().lower()
+        invitation_type = (invitation_type or "Participant").strip() or "Participant"
+        invitation_state = (invitation_state or "invented").strip() or "invented"
 
         callback = frappe.db.get_value(
                 "Meet Domain",
@@ -854,6 +858,7 @@ def _relay_mtp_invitation_event(
                         "invitee_name": invitee_name or invitee_email,
                         "invited_by": invited_by,
                         "invited_by_name": invited_by_name or invited_by,
+                        "invitation_type": invitation_type,
                         "title": title or "",
                 }
 
@@ -865,6 +870,7 @@ def _relay_mtp_invitation_event(
                         invitee_name or invitee_email,
                         invited_by,
                         invited_by_name or invited_by,
+                        invitation_type,
                         title or "",
                         str(timestamp),
                 ]).encode()
@@ -878,7 +884,9 @@ def _relay_mtp_invitation_event(
                         "invitation_id": invitation_id,
                         "invitee_email": invitee_email,
                         "invited_by": invited_by,
+                        "invitation_type": invitation_type,
                         "invitation_status": invitation_status,
+                        "invitation_state": invitation_state,
                 }
 
                 signature_payload = "\n".join([
@@ -887,7 +895,9 @@ def _relay_mtp_invitation_event(
                         invitation_id,
                         invitee_email,
                         invited_by,
+                        invitation_type,
                         invitation_status or "",
+                        invitation_state,
                         str(timestamp),
                 ]).encode()
 

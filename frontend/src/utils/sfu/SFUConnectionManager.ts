@@ -84,6 +84,8 @@ export class SFUConnectionManager {
 	private lastJoinUserData: unknown = null;
 	private lastJoinMediaState: unknown = null;
 	private reconnectInProgress = false;
+	private disconnectedAt: number | null = null;
+	private static readonly PASSIVE_DISCONNECT_GRACE_MS = 30_000;
 
 	constructor(options: ConnectionManagerOptions) {
 		this.sfuClient = options.sfuClient;
@@ -176,8 +178,11 @@ export class SFUConnectionManager {
 		}
 	}
 
-	private async syncParticipantsFromServer(): Promise<void> {
-		const participants = await this.sfuClient.getRoomParticipants();
+	private async syncParticipantsFromServer(
+		participantsOverride?: unknown[],
+	): Promise<void> {
+		const participants =
+			participantsOverride ?? (await this.sfuClient.getRoomParticipants());
 		const currentUserId = this.getCurrentUserId();
 		const normalized = (participants || [])
 			.map((p: Record<string, unknown>) => {
@@ -389,6 +394,9 @@ export class SFUConnectionManager {
 	private setupSFUEventHandlers(): void {
 		this.sfuClient.on("reconnect", () => {
 			void this.handleSocketReconnect();
+		});
+		this.sfuClient.socket?.on("disconnect", () => {
+			this.disconnectedAt = Date.now();
 		});
 
 		this.sfuClient.on("participant_joined", (data: ParticipantData) => {
@@ -663,6 +671,42 @@ export class SFUConnectionManager {
 		);
 	}
 
+	private expireReconnectSession(reason?: string): void {
+		const message =
+			reason ||
+			"Phiên kết nối cuộc họp đã hết hạn do mất mạng quá 30 giây. Bạn đã rời khỏi phòng họp.";
+		console.warn("SFU session expired after disconnect:", message);
+		this.eventHandlers.onSessionExpired?.(message);
+	}
+
+	private isReconnectExpiredError(error: unknown): boolean {
+		const err = error as Error & { code?: string };
+		if (err?.code === "RECONNECT_EXPIRED") {
+			return true;
+		}
+		return /hết hạn|rời khỏi/i.test(err?.message || "");
+	}
+
+	private wasDisconnectedBeyondGrace(): boolean {
+		return (
+			this.disconnectedAt != null &&
+			Date.now() - this.disconnectedAt >=
+				SFUConnectionManager.PASSIVE_DISCONNECT_GRACE_MS
+		);
+	}
+
+	private isCurrentUserInParticipantList(participants: unknown[]): boolean {
+		const currentUserId = this.getCurrentUserId();
+		if (!currentUserId) {
+			return false;
+		}
+		return (participants || []).some((participant) => {
+			const p = participant as Record<string, unknown>;
+			const id = (p.user_id ?? p.id ?? p.participantId) as string | undefined;
+			return id === currentUserId;
+		});
+	}
+
 	private async handleSocketReconnect(): Promise<void> {
 		if (this.reconnectInProgress) return;
 		this.reconnectInProgress = true;
@@ -671,12 +715,26 @@ export class SFUConnectionManager {
 		try {
 			console.log("Socket reconnected, rejoining room and syncing state...");
 			if (this.lastJoinUserData) {
-				await this.sfuClient.joinRoom(
-					this.meetingId ?? "",
-					this.lastJoinUserData,
-					this.lastJoinMediaState ?? {},
-					{ isReconnect: true },
-				);
+				try {
+					await this.sfuClient.joinRoom(
+						this.meetingId ?? "",
+						this.lastJoinUserData,
+						this.lastJoinMediaState ?? {},
+						{ isReconnect: true },
+					);
+				} catch (joinError) {
+					if (
+						this.isReconnectExpiredError(joinError) ||
+						this.wasDisconnectedBeyondGrace()
+					) {
+						this.expireReconnectSession(
+							(joinError as Error)?.message,
+						);
+						return;
+					}
+					throw joinError;
+				}
+				this.disconnectedAt = null;
 				this.recoveryManager.reset();
 				this.mediaManager.cleanup();
 				this.transportManager.cleanup();
@@ -690,13 +748,21 @@ export class SFUConnectionManager {
 				this.recoveryManager.recoverTransportIce("socket_reconnect");
 			}
 
-			await this.syncParticipantsFromServer();
+			const participants = await this.sfuClient.getRoomParticipants();
+			if (!this.isCurrentUserInParticipantList(participants)) {
+				this.expireReconnectSession();
+				return;
+			}
+
+			await this.syncParticipantsFromServer(participants);
 			await this.flushBufferedProducers();
+			this.disconnectedAt = null;
 		} catch (error) {
-			const err = error as Error & { code?: string };
-			if (err?.code === "RECONNECT_EXPIRED") {
-				console.warn("SFU session expired after disconnect:", err.message);
-				this.eventHandlers.onSessionExpired?.(err.message);
+			if (
+				this.isReconnectExpiredError(error) ||
+				this.wasDisconnectedBeyondGrace()
+			) {
+				this.expireReconnectSession((error as Error)?.message);
 				return;
 			}
 			console.warn(
@@ -735,5 +801,6 @@ export class SFUConnectionManager {
 		this.lastJoinUserData = null;
 		this.lastJoinMediaState = null;
 		this.reconnectInProgress = false;
+		this.disconnectedAt = null;
 	}
 }

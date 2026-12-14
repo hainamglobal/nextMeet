@@ -91,10 +91,13 @@ interface SFUParticipantsResponse {
 type SFUEventHandler = (...args: unknown[]) => void;
 
 const MANAGER_EVENTS = new Set([
+	"reconnect",
 	"reconnect_attempt",
 	"reconnect_error",
 	"reconnect_failed",
 ]);
+
+const REQUEST_TIMEOUT_MS = 20_000;
 
 export class SFUClient {
 	socket: Socket | null;
@@ -104,10 +107,12 @@ export class SFUClient {
 	isRefreshingToken: boolean;
 	tokenRefreshTimer: ReturnType<typeof setTimeout> | null;
 	private defaultReconnectHandler: SFUEventHandler | null;
+	hasCompletedInitialConnection: boolean;
 
 	constructor() {
 		this.socket = null;
 		this.connected = false;
+		this.hasCompletedInitialConnection = false;
 		this.connectionDetails = {
 			authToken: null,
 			meetingId: null,
@@ -159,6 +164,7 @@ export class SFUClient {
 			await this.waitForSocketConnect();
 
 			this.connected = true;
+			this.hasCompletedInitialConnection = true;
 			this.registerEventHandlers();
 
 			return true;
@@ -257,6 +263,7 @@ export class SFUClient {
 		this.socket = null;
 		this.clearTokenRefreshTimer();
 		this.connected = false;
+		this.hasCompletedInitialConnection = false;
 		this.connectionDetails = {
 			authToken: null,
 			meetingId: null,
@@ -393,16 +400,10 @@ export class SFUClient {
 
 		const defaultHandlers: Record<string, SFUEventHandler> = {
 			connect: () => {
-				const wasConnected = this.connected;
+				const shouldHandleReconnect = this.hasCompletedInitialConnection;
 				this.connected = true;
-				if (!wasConnected) {
-					const reconnectHandler = this.eventHandlers.get("reconnect");
-					if (
-						reconnectHandler &&
-						reconnectHandler !== this.defaultReconnectHandler
-					) {
-						reconnectHandler(1);
-					}
+				if (shouldHandleReconnect) {
+					this.emitReconnect(1);
 				}
 			},
 			disconnect: () => {
@@ -460,12 +461,13 @@ export class SFUClient {
 
 	registerEventHandlers(): void {
 		for (const [event, handler] of this.eventHandlers.entries()) {
-			if (event === "reconnect") {
-				continue;
-			}
 			if (MANAGER_EVENTS.has(event)) {
 				this.socket?.io?.on(
-					event as "reconnect_attempt" | "reconnect_error" | "reconnect_failed",
+					event as
+						| "reconnect"
+						| "reconnect_attempt"
+						| "reconnect_error"
+						| "reconnect_failed",
 					handler,
 				);
 				continue;
@@ -475,18 +477,28 @@ export class SFUClient {
 	}
 
 	on(event: string, handler: SFUEventHandler): void {
-		this.eventHandlers.set(event, handler);
-		if (event === "reconnect") {
-			return;
-		}
+		const previous = this.eventHandlers.get(event);
+		const nextHandler: SFUEventHandler =
+			event === "reconnect"
+				? (attemptNumber: unknown) => {
+						this.connected = true;
+						handler(attemptNumber);
+					}
+				: handler;
+		this.eventHandlers.set(event, nextHandler);
 		if (MANAGER_EVENTS.has(event)) {
-			this.socket?.io?.on(
-				event as "reconnect_attempt" | "reconnect_error" | "reconnect_failed",
-				handler,
-			);
+			const managerEvent = event as
+				| "reconnect"
+				| "reconnect_attempt"
+				| "reconnect_error"
+				| "reconnect_failed";
+			if (previous) {
+				this.socket?.io?.off(managerEvent, previous);
+			}
+			this.socket?.io?.on(managerEvent, nextHandler);
 			return;
 		}
-		this.socket?.on(event, handler);
+		this.socket?.on(event, nextHandler);
 	}
 
 	off(event: string): void {
@@ -494,14 +506,28 @@ export class SFUClient {
 		if (handler) {
 			if (MANAGER_EVENTS.has(event)) {
 				this.socket?.io?.off(
-					event as "reconnect_attempt" | "reconnect_error" | "reconnect_failed",
+					event as
+						| "reconnect"
+						| "reconnect_attempt"
+						| "reconnect_error"
+						| "reconnect_failed",
 					handler,
 				);
-			} else if (event !== "reconnect") {
+			} else {
 				this.socket?.off(event, handler);
 			}
 		}
 		this.eventHandlers.delete(event);
+	}
+
+	private emitReconnect(attemptNumber: unknown): void {
+		this.connected = true;
+		const reconnectHandler = this.eventHandlers.get("reconnect");
+		if (reconnectHandler && reconnectHandler !== this.defaultReconnectHandler) {
+			reconnectHandler(attemptNumber);
+			return;
+		}
+		this.defaultReconnectHandler?.(attemptNumber);
 	}
 
 	// ==================== WEBRTC OPERATIONS ====================
@@ -833,19 +859,29 @@ export class SFUClient {
 				return;
 			}
 
+			let settled = false;
+			const timeout = setTimeout(() => {
+				if (settled) return;
+				settled = true;
+				reject(new Error(`Request timeout: ${event}`));
+			}, REQUEST_TIMEOUT_MS);
+
 			this.socket?.emit(event, data, (response: SFUResponse) => {
-				if (response.success) {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timeout);
+				if (response?.success) {
 					resolve(response);
-				} else {
-					const error = new Error(
-						response.error || `Request failed: ${event}`,
-					) as Error & { code?: string };
-					if (typeof response.code === "string") {
-						error.code = response.code;
-					}
-					console.error(`SFU request failed (${event}):`, response.error);
-					reject(error);
+					return;
 				}
+				const error = new Error(
+					response?.error || `Request failed: ${event}`,
+				) as Error & { code?: string };
+				if (typeof response?.code === "string") {
+					error.code = response.code;
+				}
+				console.error(`SFU request failed (${event}):`, response?.error);
+				reject(error);
 			});
 		});
 	}
