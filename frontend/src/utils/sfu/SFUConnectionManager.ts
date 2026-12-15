@@ -85,7 +85,13 @@ export class SFUConnectionManager {
 	private lastJoinMediaState: unknown = null;
 	private reconnectInProgress = false;
 	private disconnectedAt: number | null = null;
+	private disconnectGraceTimer: ReturnType<typeof setTimeout> | null = null;
+	private sessionExpired = false;
 	private static readonly PASSIVE_DISCONNECT_GRACE_MS = 30_000;
+	private static readonly NETWORK_PROBE_TIMEOUT_MS = 5_000;
+	private readonly onSocketDisconnect = (reason?: string): void => {
+		this.markNetworkDisconnected(reason);
+	};
 
 	constructor(options: ConnectionManagerOptions) {
 		this.sfuClient = options.sfuClient;
@@ -395,9 +401,8 @@ export class SFUConnectionManager {
 		this.sfuClient.on("reconnect", () => {
 			void this.handleSocketReconnect();
 		});
-		this.sfuClient.socket?.on("disconnect", () => {
-			this.disconnectedAt = Date.now();
-		});
+		this.sfuClient.socket?.off("disconnect", this.onSocketDisconnect);
+		this.sfuClient.socket?.on("disconnect", this.onSocketDisconnect);
 
 		this.sfuClient.on("participant_joined", (data: ParticipantData) => {
 			const currentUserId = this.getCurrentUserId();
@@ -671,7 +676,117 @@ export class SFUConnectionManager {
 		);
 	}
 
+	private clearDisconnectGraceTimer(): void {
+		if (this.disconnectGraceTimer !== null) {
+			clearTimeout(this.disconnectGraceTimer);
+			this.disconnectGraceTimer = null;
+		}
+	}
+
+	private clearDisconnectTracking(): void {
+		this.clearDisconnectGraceTimer();
+		this.disconnectedAt = null;
+	}
+
+	private scheduleDisconnectGraceTimer(): void {
+		if (this.sessionExpired || !this.isConnected || this.disconnectedAt == null) {
+			return;
+		}
+		this.clearDisconnectGraceTimer();
+		const elapsed = Date.now() - this.disconnectedAt;
+		const remainingMs = Math.max(
+			0,
+			SFUConnectionManager.PASSIVE_DISCONNECT_GRACE_MS - elapsed,
+		);
+		this.disconnectGraceTimer = setTimeout(() => {
+			this.disconnectGraceTimer = null;
+			if (this.sessionExpired || !this.isConnected || this.reconnectInProgress) {
+				return;
+			}
+			this.expireReconnectSession();
+		}, remainingMs);
+	}
+
+	private markNetworkDisconnected(reason?: string): void {
+		if (this.sessionExpired || !this.isConnected) {
+			return;
+		}
+		if (reason === "io server disconnect") {
+			this.expireReconnectSession();
+			return;
+		}
+		if (this.disconnectedAt == null) {
+			this.disconnectedAt = Date.now();
+		}
+		this.scheduleDisconnectGraceTimer();
+	}
+
+	handleBrowserOffline(): void {
+		this.markNetworkDisconnected();
+	}
+
+	hasPendingDisconnect(): boolean {
+		return this.disconnectedAt !== null;
+	}
+
+	async verifySessionAfterNetworkRecovery(): Promise<void> {
+		if (this.sessionExpired || !this.isConnected || this.reconnectInProgress) {
+			return;
+		}
+		if (this.wasDisconnectedBeyondGrace()) {
+			this.expireReconnectSession();
+			return;
+		}
+		if (!this.sfuClient?.isConnected?.()) {
+			if (this.sfuClient?.socket && !this.sfuClient.socket.active) {
+				this.expireReconnectSession();
+				return;
+			}
+			this.markNetworkDisconnected();
+			return;
+		}
+
+		try {
+			const participants = await this.sfuClient.getRoomParticipants(
+				SFUConnectionManager.NETWORK_PROBE_TIMEOUT_MS,
+			);
+			if (this.sessionExpired || !this.isConnected) {
+				return;
+			}
+			if (!this.isCurrentUserInParticipantList(participants)) {
+				this.expireReconnectSession();
+				return;
+			}
+			this.clearDisconnectTracking();
+			await this.syncParticipantsFromServer(participants);
+			void this.recoveryManager.recoverTransportIce("network_online");
+		} catch (error) {
+			if (this.sessionExpired || !this.isConnected) {
+				return;
+			}
+			if (
+				this.isReconnectExpiredError(error) ||
+				this.wasDisconnectedBeyondGrace()
+			) {
+				this.expireReconnectSession((error as Error)?.message);
+				return;
+			}
+			this.markNetworkDisconnected();
+			const engine = (
+				this.sfuClient.socket as unknown as {
+					io?: { engine?: { close?: () => void } };
+				} | null
+			)?.io?.engine;
+			engine?.close?.();
+		}
+	}
+
 	private expireReconnectSession(reason?: string): void {
+		if (this.sessionExpired) {
+			return;
+		}
+		this.sessionExpired = true;
+		this.clearDisconnectTracking();
 		const message =
 			reason ||
 			"Phiên kết nối cuộc họp đã hết hạn do mất mạng quá 30 giây. Bạn đã rời khỏi phòng họp.";
@@ -708,7 +823,11 @@ export class SFUConnectionManager {
 	}
 
 	private async handleSocketReconnect(): Promise<void> {
-		if (this.reconnectInProgress) return;
+		if (this.reconnectInProgress || this.sessionExpired) return;
+		if (this.wasDisconnectedBeyondGrace()) {
+			this.expireReconnectSession();
+			return;
+		}
 		this.reconnectInProgress = true;
 		this.initialSyncInProgress = true;
 
@@ -734,7 +853,10 @@ export class SFUConnectionManager {
 					}
 					throw joinError;
 				}
-				this.disconnectedAt = null;
+				if (this.wasDisconnectedBeyondGrace()) {
+					this.expireReconnectSession();
+					return;
+				}
 				this.recoveryManager.reset();
 				this.mediaManager.cleanup();
 				this.transportManager.cleanup();
@@ -756,7 +878,7 @@ export class SFUConnectionManager {
 
 			await this.syncParticipantsFromServer(participants);
 			await this.flushBufferedProducers();
-			this.disconnectedAt = null;
+			this.clearDisconnectTracking();
 		} catch (error) {
 			if (
 				this.isReconnectExpiredError(error) ||
@@ -769,6 +891,9 @@ export class SFUConnectionManager {
 				"Failed to restore SFU session after socket reconnect:",
 				error,
 			);
+			if (this.isConnected && !this.sessionExpired && this.disconnectedAt != null) {
+				this.scheduleDisconnectGraceTimer();
+			}
 		} finally {
 			this.initialSyncInProgress = false;
 			this.reconnectInProgress = false;
@@ -777,6 +902,9 @@ export class SFUConnectionManager {
 
 	async disconnect(options: { explicitLeave?: boolean } = {}): Promise<void> {
 		try {
+			this.isConnected = false;
+			this.clearDisconnectTracking();
+			this.sfuClient?.socket?.off("disconnect", this.onSocketDisconnect);
 			if (options.explicitLeave && this.sfuClient?.isConnected?.()) {
 				await this.sfuClient.leaveRoom();
 			}
@@ -784,9 +912,20 @@ export class SFUConnectionManager {
 			this.mediaManager.cleanup();
 			this.transportManager?.cleanup?.();
 			if (this.sfuClient) {
+				this.sfuClient.off("reconnect");
+				this.sfuClient.off("participant_joined");
+				this.sfuClient.off("participant_left");
+				this.sfuClient.off("producer_created");
+				this.sfuClient.off("producer_closed");
+				this.sfuClient.off("consumer_closed");
+				this.sfuClient.off("media_control_update");
+				this.sfuClient.off("network_quality_update");
+				this.sfuClient.off("host_control_update");
+				this.sfuClient.off("screen_share_started");
+				this.sfuClient.off("screen_share_stopped");
+				this.sfuClient.off("active_speaker");
 				await this.sfuClient.disconnect();
 			}
-			this.isConnected = false;
 		} catch (error) {
 			console.error("Error disconnecting from SFU:", error);
 		}
@@ -801,6 +940,7 @@ export class SFUConnectionManager {
 		this.lastJoinUserData = null;
 		this.lastJoinMediaState = null;
 		this.reconnectInProgress = false;
-		this.disconnectedAt = null;
+		this.sessionExpired = false;
+		this.clearDisconnectTracking();
 	}
 }

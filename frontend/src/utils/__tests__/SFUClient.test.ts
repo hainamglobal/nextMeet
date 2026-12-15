@@ -221,6 +221,17 @@ describe("sendRequest", () => {
 		await vi.advanceTimersByTimeAsync(20_000);
 		await pending;
 	});
+
+	it("respects custom timeoutMs when provided", async () => {
+		const client = createClient();
+		client.connected = true;
+		mockSocket.emit = vi.fn();
+		const pending = expect(
+			client.sendRequest("get_room_participants", {}, 5_000),
+		).rejects.toThrow("Request timeout: get_room_participants");
+		await vi.advanceTimersByTimeAsync(5_000);
+		await pending;
+	});
 });
 
 describe("joinRoom", () => {
@@ -364,6 +375,22 @@ describe("on / off event handling", () => {
 		expect(client.socket!.off).toHaveBeenCalledWith(
 			"participant_joined",
 			handler,
+		);
+	});
+
+	it("detaches previous socket listener when overwriting a non-manager event", () => {
+		const client = createClient();
+		const first = vi.fn();
+		const second = vi.fn();
+		client.on("participant_joined", first);
+		client.on("participant_joined", second);
+		expect(client.socket?.off).toHaveBeenCalledWith(
+			"participant_joined",
+			first,
+		);
+		expect(client.socket?.on).toHaveBeenCalledWith(
+			"participant_joined",
+			second,
 		);
 	});
 });

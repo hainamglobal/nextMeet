@@ -43,6 +43,7 @@ export function useMeetingPreviewPresence(meetingId: string) {
 		auto: false,
 		onSuccess(data: PresenceTokenResponse) {
 			if (data && (data.auth_token || data.sfu_url)) {
+				error.value = null;
 				connectToSFU(data);
 			} else {
 				error.value = data.error || "Failed to get presence token";
@@ -99,6 +100,7 @@ export function useMeetingPreviewPresence(meetingId: string) {
 		const currentSocket = socket;
 
 		currentSocket.on("connect", () => {
+			error.value = null;
 			currentSocket.emit(
 				"join_room",
 				{
@@ -189,7 +191,21 @@ export function useMeetingPreviewPresence(meetingId: string) {
 		fetchPresenceToken.fetch();
 	};
 
+	const handleOnline = (): void => {
+		if (!session.isLoggedIn) return;
+		if (error.value || !socket?.connected) {
+			refresh();
+		}
+	};
+
+	if (typeof window !== "undefined") {
+		window.addEventListener("online", handleOnline);
+	}
+
 	onUnmounted(() => {
+		if (typeof window !== "undefined") {
+			window.removeEventListener("online", handleOnline);
+		}
 		if (refreshTimer) {
 			clearTimeout(refreshTimer);
 		}
