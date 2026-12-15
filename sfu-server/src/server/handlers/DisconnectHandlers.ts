@@ -4,6 +4,24 @@ import type { HandlerDeps } from './Handler';
 import { cleanupRoomIfIdle, finalizeParticipantDeparture } from './utils';
 
 export const PASSIVE_DISCONNECT_GRACE_MS = 30_000;
+export const SOCKET_PING_INTERVAL_MS = 3_000;
+export const SOCKET_PING_TIMEOUT_MS = 8_000;
+
+export function computePassiveDisconnectGraceMs(
+	socket: Pick<Socket, 'lastSeenAt'>,
+	now = Date.now(),
+): number {
+	const lastSeenAt = socket.lastSeenAt;
+	if (typeof lastSeenAt !== 'number' || !Number.isFinite(lastSeenAt)) {
+		return PASSIVE_DISCONNECT_GRACE_MS;
+	}
+	const elapsedSinceLastSeen = Math.max(0, now - lastSeenAt);
+	const silentDurationMs = Math.max(
+		0,
+		elapsedSinceLastSeen - SOCKET_PING_INTERVAL_MS,
+	);
+	return Math.max(0, PASSIVE_DISCONNECT_GRACE_MS - silentDurationMs);
+}
 
 export function registerDisconnectHandlers(deps: HandlerDeps) {
 	return (socket: Socket) => {
@@ -63,6 +81,7 @@ export function registerDisconnectHandlers(deps: HandlerDeps) {
 							return;
 						}
 
+						const graceDelayMs = computePassiveDisconnectGraceMs(socket);
 						const graceSocketMeta = {
 							meetingId: socket.meetingId,
 							site: socket.site,
@@ -71,10 +90,11 @@ export function registerDisconnectHandlers(deps: HandlerDeps) {
 						};
 
 						loggers.socketHandler.info(
-							'Passive disconnect for %s in room %s; holding peer for %dms grace period',
+							'Passive disconnect for %s in room %s (reason=%s); holding peer for %dms grace period',
 							participantId,
 							roomId,
-							PASSIVE_DISCONNECT_GRACE_MS,
+							reason ?? 'unknown',
+							graceDelayMs,
 						);
 
 						const timer = setTimeout(async () => {
@@ -100,7 +120,7 @@ export function registerDisconnectHandlers(deps: HandlerDeps) {
 									'Cleaned up user %s from room %s after %dms grace period',
 									participantId,
 									roomId,
-									PASSIVE_DISCONNECT_GRACE_MS,
+									graceDelayMs,
 								);
 							} catch (error) {
 								loggers.socketHandler.warn(
@@ -109,7 +129,7 @@ export function registerDisconnectHandlers(deps: HandlerDeps) {
 									(error as Error).message,
 								);
 							}
-						}, PASSIVE_DISCONNECT_GRACE_MS);
+						}, graceDelayMs);
 
 						deps.registry.scheduleDisconnectTimer(roomId, participantId, timer);
 						return;

@@ -85,10 +85,15 @@ export class SFUConnectionManager {
 	private lastJoinMediaState: unknown = null;
 	private reconnectInProgress = false;
 	private disconnectedAt: number | null = null;
+	private lastSocketActivityAt: number | null = null;
 	private disconnectGraceTimer: ReturnType<typeof setTimeout> | null = null;
 	private sessionExpired = false;
 	private static readonly PASSIVE_DISCONNECT_GRACE_MS = 30_000;
+	private static readonly HEARTBEAT_INTERVAL_MS = 3_000;
 	private static readonly NETWORK_PROBE_TIMEOUT_MS = 5_000;
+	private readonly onSocketHeartbeat = (): void => {
+		this.lastSocketActivityAt = Date.now();
+	};
 	private readonly onSocketDisconnect = (reason?: string): void => {
 		this.markNetworkDisconnected(reason);
 	};
@@ -398,9 +403,14 @@ export class SFUConnectionManager {
 	}
 
 	private setupSFUEventHandlers(): void {
+		this.lastSocketActivityAt = Date.now();
 		this.sfuClient.on("reconnect", () => {
 			void this.handleSocketReconnect();
 		});
+		this.sfuClient.socket?.io?.off?.("ping", this.onSocketHeartbeat);
+		this.sfuClient.socket?.io?.on?.("ping", this.onSocketHeartbeat);
+		this.sfuClient.socket?.offAny?.(this.onSocketHeartbeat);
+		this.sfuClient.socket?.onAny?.(this.onSocketHeartbeat);
 		this.sfuClient.socket?.off("disconnect", this.onSocketDisconnect);
 		this.sfuClient.socket?.on("disconnect", this.onSocketDisconnect);
 
@@ -686,6 +696,7 @@ export class SFUConnectionManager {
 	private clearDisconnectTracking(): void {
 		this.clearDisconnectGraceTimer();
 		this.disconnectedAt = null;
+		this.lastSocketActivityAt = Date.now();
 	}
 
 	private scheduleDisconnectGraceTimer(): void {
@@ -707,7 +718,7 @@ export class SFUConnectionManager {
 		}, remainingMs);
 	}
 
-	private markNetworkDisconnected(reason?: string): void {
+	private markNetworkDisconnected(reason?: string, fromSocket = true): void {
 		if (this.sessionExpired || !this.isConnected) {
 			return;
 		}
@@ -716,13 +727,25 @@ export class SFUConnectionManager {
 			return;
 		}
 		if (this.disconnectedAt == null) {
-			this.disconnectedAt = Date.now();
+			const now = Date.now();
+			const silentMs =
+				fromSocket && this.lastSocketActivityAt != null
+					? Math.max(
+							0,
+							now -
+								this.lastSocketActivityAt -
+								SFUConnectionManager.HEARTBEAT_INTERVAL_MS,
+						)
+					: 0;
+			this.disconnectedAt =
+				now -
+				Math.min(SFUConnectionManager.PASSIVE_DISCONNECT_GRACE_MS, silentMs);
 		}
 		this.scheduleDisconnectGraceTimer();
 	}
 
 	handleBrowserOffline(): void {
-		this.markNetworkDisconnected();
+		this.markNetworkDisconnected(undefined, false);
 	}
 
 	hasPendingDisconnect(): boolean {
@@ -904,6 +927,8 @@ export class SFUConnectionManager {
 		try {
 			this.isConnected = false;
 			this.clearDisconnectTracking();
+			this.sfuClient?.socket?.io?.off?.("ping", this.onSocketHeartbeat);
+			this.sfuClient?.socket?.offAny?.(this.onSocketHeartbeat);
 			this.sfuClient?.socket?.off("disconnect", this.onSocketDisconnect);
 			if (options.explicitLeave && this.sfuClient?.isConnected?.()) {
 				await this.sfuClient.leaveRoom();
@@ -942,5 +967,6 @@ export class SFUConnectionManager {
 		this.reconnectInProgress = false;
 		this.sessionExpired = false;
 		this.clearDisconnectTracking();
+		this.lastSocketActivityAt = null;
 	}
 }

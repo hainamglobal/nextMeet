@@ -3,6 +3,10 @@ import express, { type Application } from 'express';
 import { Server } from 'socket.io';
 import { MediasoupManager } from './mediasoup/MediasoupManager';
 import { AuthManager } from './server/AuthManager';
+import {
+	SOCKET_PING_INTERVAL_MS,
+	SOCKET_PING_TIMEOUT_MS,
+} from './server/handlers/DisconnectHandlers';
 import { RouteManager } from './server/RouteManager';
 import { SocketHandlerManager } from './server/SocketHandlerManager';
 import type { ServerConfig } from './types';
@@ -45,8 +49,8 @@ export class SFUServer {
 				credentials: false,
 			},
 			transports: ['websocket', 'polling'],
-			pingTimeout: 60000,
-			pingInterval: 25000,
+			pingTimeout: SOCKET_PING_TIMEOUT_MS,
+			pingInterval: SOCKET_PING_INTERVAL_MS,
 			allowEIO3: true,
 		});
 

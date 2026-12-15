@@ -435,5 +435,6 @@ declare module 'socket.io' {
 		presenceHostName?: string;
 		scope?: SFUScope;
 		explicitLeave?: boolean;
+		lastSeenAt?: number;
 	}
 }

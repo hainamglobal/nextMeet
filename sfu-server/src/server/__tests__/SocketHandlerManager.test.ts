@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PASSIVE_DISCONNECT_GRACE_MS } from '../handlers/DisconnectHandlers';
+import {
+	PASSIVE_DISCONNECT_GRACE_MS,
+	SOCKET_PING_INTERVAL_MS,
+} from '../handlers/DisconnectHandlers';
 import {
 	createManager,
 	createMockSocket,
@@ -200,6 +203,45 @@ describe('SocketHandlerManager characterization', () => {
 
 		await vi.advanceTimersByTimeAsync(1);
 
+		expect(harness.mediasoup.removePeer).toHaveBeenCalledWith(
+			'room-1',
+			'user-1',
+		);
+		expect(stay.emitCalls.some((c) => c.event === 'participant_left')).toBe(
+			true,
+		);
+	});
+
+	it('subtracts prior heartbeat silence so ping timeout removes the peer at 30s from actual network loss', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+		const harness = createManager();
+
+		const stay = connectFullSocket(harness, {
+			id: 'sock-stay-elapsed',
+			userId: 'stay-1',
+		});
+		emitJoin(stay, { userId: 'stay-1', name: 'Stay' });
+		await vi.advanceTimersByTimeAsync(0);
+
+		const socket = connectFullSocket(harness, {
+			id: 'sock-timeout-elapsed',
+			userId: 'user-1',
+		});
+		emitJoin(socket);
+		await vi.advanceTimersByTimeAsync(0);
+
+		(harness.mediasoup.removePeer as ReturnType<typeof vi.fn>).mockClear();
+		stay.emitCalls.length = 0;
+
+		const silenceBeforeDisconnectMs = SOCKET_PING_INTERVAL_MS + 8_000;
+		await vi.advanceTimersByTimeAsync(silenceBeforeDisconnectMs);
+		socket.fire('disconnect', 'ping timeout');
+
+		await vi.advanceTimersByTimeAsync(PASSIVE_DISCONNECT_GRACE_MS - 8_000 - 1);
+		expect(harness.mediasoup.removePeer).not.toHaveBeenCalled();
+
+		await vi.advanceTimersByTimeAsync(1);
 		expect(harness.mediasoup.removePeer).toHaveBeenCalledWith(
 			'room-1',
 			'user-1',
@@ -668,6 +710,45 @@ describe('SocketHandlerManager characterization', () => {
 
 		await vi.advanceTimersByTimeAsync(1);
 
+		expect(harness.mediasoup.removePeer).toHaveBeenCalledWith(
+			'room-1',
+			'user-1',
+		);
+		expect(stay.emitCalls.some((c) => c.event === 'participant_left')).toBe(
+			true,
+		);
+	});
+
+	it('subtracts prior heartbeat silence so ping timeout removes the peer at 30s from actual network loss', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+		const harness = createManager();
+
+		const stay = connectFullSocket(harness, {
+			id: 'sock-stay-elapsed',
+			userId: 'stay-1',
+		});
+		emitJoin(stay, { userId: 'stay-1', name: 'Stay' });
+		await vi.advanceTimersByTimeAsync(0);
+
+		const socket = connectFullSocket(harness, {
+			id: 'sock-timeout-elapsed',
+			userId: 'user-1',
+		});
+		emitJoin(socket);
+		await vi.advanceTimersByTimeAsync(0);
+
+		(harness.mediasoup.removePeer as ReturnType<typeof vi.fn>).mockClear();
+		stay.emitCalls.length = 0;
+
+		const silenceBeforeDisconnectMs = SOCKET_PING_INTERVAL_MS + 8_000;
+		await vi.advanceTimersByTimeAsync(silenceBeforeDisconnectMs);
+		socket.fire('disconnect', 'ping timeout');
+
+		await vi.advanceTimersByTimeAsync(PASSIVE_DISCONNECT_GRACE_MS - 8_000 - 1);
+		expect(harness.mediasoup.removePeer).not.toHaveBeenCalled();
+
+		await vi.advanceTimersByTimeAsync(1);
 		expect(harness.mediasoup.removePeer).toHaveBeenCalledWith(
 			'room-1',
 			'user-1',
