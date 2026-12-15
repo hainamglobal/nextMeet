@@ -441,6 +441,17 @@ const sfuConnection = useSFUConnection({
 	onCallEnded: () => {
 		showCallEndedScreen();
 	},
+	onSessionExpired: () => {
+		callEnded.value = false;
+		chatStore.$reset();
+		raiseHandStore.$reset();
+		reactionStore.$reset();
+		isPeopleOpen.value = false;
+		notifiedLobbyUsers.value.clear();
+		if (!session.isLoggedIn || currentUser.currentUser.value?.is_guest) {
+			currentUser.resetCurrentUser();
+		}
+	},
 	notifiedLobbyUsers,
 	onHostMutedYou: () => {
 		if (mediaState.isMicOn) {

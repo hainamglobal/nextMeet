@@ -498,6 +498,9 @@ export class SFUClient {
 			this.socket?.io?.on(managerEvent, nextHandler);
 			return;
 		}
+		if (previous) {
+			this.socket?.off(event, previous);
+		}
 		this.socket?.on(event, nextHandler);
 	}
 
@@ -664,10 +667,11 @@ export class SFUClient {
 		return (response.producers as unknown[]) || [];
 	}
 
-	async getRoomParticipants(): Promise<unknown[]> {
+	async getRoomParticipants(timeoutMs?: number): Promise<unknown[]> {
 		const response = (await this.sendRequest(
 			"get_room_participants",
 			{},
+			timeoutMs,
 		)) as SFUParticipantsResponse;
 		return response.participants || [];
 	}
@@ -852,7 +856,11 @@ export class SFUClient {
 
 	// ==================== UTILITY METHODS ====================
 
-	async sendRequest(event: string, data: unknown): Promise<unknown> {
+	async sendRequest(
+		event: string,
+		data: unknown,
+		timeoutMs = REQUEST_TIMEOUT_MS,
+	): Promise<unknown> {
 		return new Promise((resolve, reject) => {
 			if (!this.connected) {
 				reject(new Error("Not connected to SFU"));
@@ -864,7 +872,7 @@ export class SFUClient {
 				if (settled) return;
 				settled = true;
 				reject(new Error(`Request timeout: ${event}`));
-			}, REQUEST_TIMEOUT_MS);
+			}, timeoutMs);
 
 			this.socket?.emit(event, data, (response: SFUResponse) => {
 				if (settled) return;

@@ -45,7 +45,10 @@ interface SFUConnectionAPI {
 		guestName: string,
 	) => Promise<void>;
 	setupFrappeRealtimeEventListeners: () => void;
-	endCall: () => Promise<void>;
+	endCall: (options?: {
+		explicitLeave?: boolean;
+		returnToPreview?: boolean;
+	}) => Promise<void>;
 	fetchExistingWaitingRoomUsers: () => Promise<void>;
 }
 
@@ -64,6 +67,7 @@ export function useSFUConnection(deps: {
 	onScreenShareStopped: (data: SFUScreenShareData) => void;
 	onActiveSpeakerChanged: (participantIds: string[]) => void;
 	onCallEnded: () => void;
+	onSessionExpired?: () => void;
 }): SFUConnectionAPI {
 	const {
 		connectionState,
@@ -79,6 +83,7 @@ export function useSFUConnection(deps: {
 		onScreenShareStopped,
 		onActiveSpeakerChanged,
 		onCallEnded,
+		onSessionExpired,
 	} = deps;
 	const socket = useSocket();
 
@@ -112,13 +117,44 @@ export function useSFUConnection(deps: {
 		transportDisconnected = disconnected;
 		updateNetworkStatus();
 	};
+	let hiddenAt: number | null = null;
 	const handleBrowserOffline = () => {
 		browserOffline = true;
 		updateNetworkStatus();
+		sfuManager.value?.connectionManager.handleBrowserOffline();
 	};
 	const handleBrowserOnline = () => {
 		browserOffline = false;
 		updateNetworkStatus();
+		if (connectionState.isSetupComplete) {
+			void sfuManager.value?.connectionManager.verifySessionAfterNetworkRecovery();
+		}
+	};
+	const handleVisibilityChange = () => {
+		if (typeof document === "undefined") return;
+		if (document.visibilityState === "hidden") {
+			hiddenAt = Date.now();
+			return;
+		}
+		if (document.visibilityState === "visible") {
+			const wasHiddenLong =
+				hiddenAt !== null && Date.now() - hiddenAt >= 30_000;
+			hiddenAt = null;
+			if (!connectionState.isSetupComplete) return;
+			const browserOnline =
+				typeof navigator === "undefined" || navigator.onLine;
+			if (!browserOnline) {
+				sfuManager.value?.connectionManager.handleBrowserOffline();
+				return;
+			}
+			if (
+				wasHiddenLong ||
+				sfuManager.value?.connectionManager.hasPendingDisconnect() ||
+				!sfuClient.isConnected()
+			) {
+				void sfuManager.value?.connectionManager.verifySessionAfterNetworkRecovery();
+			}
+		}
 	};
 	const attachNetworkStatusListeners = () => {
 		const socket = sfuClient.socket;
@@ -136,10 +172,16 @@ export function useSFUConnection(deps: {
 		window.addEventListener("offline", handleBrowserOffline);
 		window.addEventListener("online", handleBrowserOnline);
 	}
+	if (typeof document !== "undefined") {
+		document.addEventListener("visibilitychange", handleVisibilityChange);
+	}
 	onUnmounted(() => {
 		if (typeof window !== "undefined") {
 			window.removeEventListener("offline", handleBrowserOffline);
 			window.removeEventListener("online", handleBrowserOnline);
+		}
+		if (typeof document !== "undefined") {
+			document.removeEventListener("visibilitychange", handleVisibilityChange);
 		}
 		networkStatusSocket?.off("disconnect", handleSfuDisconnect);
 		networkStatusSocket?.off("connect", handleSfuConnect);
@@ -358,10 +400,10 @@ export function useSFUConnection(deps: {
 			},
 			onSessionExpired: (reason?: string) => {
 				toast.error(
-					reason || "Bạn đã rời khỏi cuộc họp do mất kết nối quá 30 giây",
+					reason ||
+						"Phiên kết nối cuộc họp đã hết hạn do mất mạng quá 30 giây. Bạn đã rời khỏi phòng họp.",
 				);
-				onCallEnded();
-				void endCall({ explicitLeave: false });
+				void endCall({ explicitLeave: false, returnToPreview: true });
 			},
 		};
 	};
@@ -454,6 +496,11 @@ export function useSFUConnection(deps: {
 			connectionState.isSetupComplete = true;
 			socketDisconnected = !sfuClient.isConnected();
 			updateNetworkStatus();
+			if (browserOffline || (typeof navigator !== "undefined" && !navigator.onLine)) {
+				browserOffline = true;
+				updateNetworkStatus();
+				manager.connectionManager.handleBrowserOffline();
+			}
 
 			if (isHost || isCohost || connectionState.isHost) {
 				fetchExistingWaitingRoomUsers();
@@ -893,7 +940,59 @@ export function useSFUConnection(deps: {
 		}
 	};
 
-	const endCall = async (options: { explicitLeave?: boolean } = {}) => {
+	const resetSessionStateForExit = (returnToPreview: boolean) => {
+		socketDisconnected = false;
+		transportDisconnected = false;
+		browserOffline = false;
+		clearGuestSession(meetingId);
+		participantStore.$reset();
+		connectionState.isSetupComplete = false;
+		connectionState.isConnecting = false;
+		connectionState.connectionError = null;
+		updateNetworkStatus();
+
+		for (const stream of Object.values(mediaState.screenShareStreams || {})) {
+			for (const track of stream.getTracks()) {
+				track.stop();
+			}
+		}
+		mediaState.activeScreenShareConsumers = [];
+		mediaState.screenShareStreams = {};
+		if (mediaState.screenShareStream) {
+			for (const track of mediaState.screenShareStream.getTracks()) {
+				track.stop();
+			}
+			mediaState.screenShareStream = null;
+		}
+		mediaState.isScreenSharing = false;
+
+		if (returnToPreview) {
+			lobbyStore.$reset();
+			connectionState.guestId = null;
+			connectionState.guestAuthToken = null;
+			connectionState.guestSfuUrl = null;
+			connectionState.guestSfuPort = null;
+			connectionState.guestSessionToken = null;
+			connectionState.isHost = false;
+			connectionState.isInPreview = true;
+			removeFrappeRealtimeEventListeners();
+			realtimeListenersSetup.value = false;
+			if (onSessionExpired) {
+				onSessionExpired();
+				return;
+			}
+		}
+
+		onCallEnded();
+	};
+
+	const endCall = async (
+		options: { explicitLeave?: boolean; returnToPreview?: boolean } = {},
+	) => {
+		const returnToPreview = Boolean(options.returnToPreview);
+		const manager = sfuManager.value;
+		sfuManager.value = null;
+
 		try {
 			stopGuestApprovalListener();
 
@@ -908,32 +1007,28 @@ export function useSFUConnection(deps: {
 
 			audioNotificationManager.playLeaveNotification(true);
 
-			if (sfuManager.value) {
-				await sfuManager.value.cleanup({
+			if (returnToPreview) {
+				resetSessionStateForExit(true);
+				if (manager) {
+					await manager.cleanup({
+						explicitLeave: options.explicitLeave ?? false,
+					});
+				}
+				return;
+			}
+
+			if (manager) {
+				await manager.cleanup({
 					explicitLeave: options.explicitLeave ?? true,
 				});
 			}
 
-			sfuManager.value = null;
-			socketDisconnected = false;
-			transportDisconnected = false;
-			browserOffline = false;
-			clearGuestSession(meetingId);
-			participantStore.$reset();
-			connectionState.isSetupComplete = false;
-			updateNetworkStatus();
-
-			onCallEnded();
+			resetSessionStateForExit(false);
 		} catch (error) {
 			console.error("Error ending call:", error);
-			socketDisconnected = false;
-			transportDisconnected = false;
-			browserOffline = false;
-			clearGuestSession(meetingId);
-			participantStore.$reset();
-			connectionState.isSetupComplete = false;
-			updateNetworkStatus();
-			onCallEnded();
+			if (!returnToPreview) {
+				resetSessionStateForExit(false);
+			}
 		}
 	};
 
