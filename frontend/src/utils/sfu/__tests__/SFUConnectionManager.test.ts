@@ -3,10 +3,11 @@ import { SFUConnectionManager } from "../SFUConnectionManager";
 
 type ReconnectHarness = {
 	handleSocketReconnect: () => Promise<void>;
-	markNetworkDisconnected: (reason?: string) => void;
+	markNetworkDisconnected: (reason?: string, fromSocket?: boolean) => void;
 	lastJoinUserData: unknown;
 	lastJoinMediaState: unknown;
 	disconnectedAt: number | null;
+	lastSocketActivityAt: number | null;
 };
 
 function createManager() {
@@ -211,6 +212,19 @@ describe("SFUConnectionManager handleSocketReconnect", () => {
 
 		internal.markNetworkDisconnected("io server disconnect");
 
+		expect(onSessionExpired).toHaveBeenCalledTimes(1);
+	});
+
+	it("subtracts prior heartbeat silence when socket disconnects after ping timeout", async () => {
+		const { manager, internal, onSessionExpired } = createManager();
+		manager.isConnected = true;
+		internal.lastSocketActivityAt = Date.now() - 11_000;
+
+		internal.markNetworkDisconnected("ping timeout");
+		await vi.advanceTimersByTimeAsync(21_999);
+		expect(onSessionExpired).not.toHaveBeenCalled();
+
+		await vi.advanceTimersByTimeAsync(1);
 		expect(onSessionExpired).toHaveBeenCalledTimes(1);
 	});
 });

@@ -91,7 +91,19 @@ export class SocketHandlerManager {
 		});
 
 		this.io.on('connection', (socket) => {
+			socket.lastSeenAt = Date.now();
+			const touchLastSeen = () => {
+				socket.lastSeenAt = Date.now();
+			};
+			socket.conn?.on?.('heartbeat', touchLastSeen);
+			socket.conn?.on?.('packet', (packet: { type?: string }) => {
+				if (!packet || packet.type === 'pong' || packet.type === 'message') {
+					touchLastSeen();
+				}
+			});
+
 			socket.use((_packet, next) => {
+				touchLastSeen();
 				if (this.authManager.isTokenExpired(socket)) {
 					this.authManager.triggerTokenExpiry(socket, 'middleware_guard');
 					return;
