@@ -100,6 +100,46 @@ def _resolve_meeting_host_name(host_name: str | None, created_by_email: str | No
 	return frappe.local.site
 
 
+def _parse_bool_flag(value) -> bool:
+	if isinstance(value, bool):
+		return value
+	if isinstance(value, (int, float)):
+		return bool(value)
+	return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _has_direct_call_columns() -> bool:
+	return bool(frappe.db.has_column("Sae Meeting", "is_direct_call"))
+
+
+def _is_direct_call_title(meeting_title: str | None) -> bool:
+	normalized = (meeting_title or "").strip().lower()
+	return normalized in {"cuộc gọi thoại", "cuộc gọi video"}
+
+
+def _resolve_call_type(
+	meeting_title: str | None = None,
+	call_type: str | None = None,
+	is_direct_call: bool = False,
+) -> str:
+	clean_call_type = (call_type or "").strip().lower()
+	if clean_call_type in {"audio", "video"}:
+		return clean_call_type
+	if is_direct_call or _is_direct_call_title(meeting_title):
+		normalized = (meeting_title or "").strip().lower()
+		return "audio" if ("thoại" in normalized or "audio" in normalized) else "video"
+	return ""
+
+
+def _is_meeting_direct_call(meeting) -> bool:
+	if bool(getattr(meeting, "is_direct_call", 0)):
+		return True
+	for row in getattr(meeting, "invitations", None) or []:
+		if (getattr(row, "invitation_type", None) or "").strip() == "DirectCall":
+			return True
+	return _is_direct_call_title(getattr(meeting, "meeting_title", None))
+
+
 @frappe.whitelist()
 @rate_limit(limit=10, seconds=60 * 60)
 def create(
@@ -109,6 +149,8 @@ def create(
 	host_name: str | None = None,
 	created_by_name: str | None = None,
 	created_by_email: str | None = None,
+	is_direct_call: bool | int | str = 0,
+	call_type: str | None = None,
 ) -> str:
 	"""Create a new meeting with specified type"""
 	meeting_title = (meeting_title or "").strip() or _("Meeting")
@@ -116,17 +158,23 @@ def create(
 	if not global_settings.allow_guest:
 		allow_guest = False
 
-	meeting: SaeMeeting = frappe.get_doc(
-		{
-			"doctype": "Sae Meeting",
-			"meeting_title": meeting_title,
-			"created_by_name": (created_by_name or "").strip()[:140],
-			"created_by_email": (created_by_email or "").strip().lower()[:140],
-			"host_name": _resolve_meeting_host_name(host_name, created_by_email),
-			"meeting_type": meeting_type,
-			"allow_guest": allow_guest,
-		}
-	).insert()
+	direct_call_flag = 1 if (_parse_bool_flag(is_direct_call) or _is_direct_call_title(meeting_title)) else 0
+	resolved_call_type = _resolve_call_type(meeting_title, call_type, bool(direct_call_flag))
+
+	meeting_data = {
+		"doctype": "Sae Meeting",
+		"meeting_title": meeting_title,
+		"created_by_name": (created_by_name or "").strip()[:140],
+		"created_by_email": (created_by_email or "").strip().lower()[:140],
+		"host_name": _resolve_meeting_host_name(host_name, created_by_email),
+		"meeting_type": meeting_type,
+		"allow_guest": allow_guest,
+	}
+	if _has_direct_call_columns():
+		meeting_data["is_direct_call"] = direct_call_flag
+		meeting_data["call_type"] = resolved_call_type
+
+	meeting: SaeMeeting = frappe.get_doc(meeting_data).insert()
 
 	return meeting.name
 
@@ -274,18 +322,19 @@ def delete_mtp_meeting(
 		frappe.throw(_("Authentication is required"), frappe.AuthenticationError)
 	meeting: SaeMeeting = frappe.get_doc("Sae Meeting", meeting_id)
 	host_name = (expected_host_name or frappe.local.site).strip().lower().rstrip(".")
-	if (meeting.host_name or "").strip().lower().rstrip(".") != host_name or meeting.is_deleted:
+	if (meeting.host_name or "").strip().lower().rstrip(".") != host_name:
 		frappe.throw(_("Meeting is not available"), frappe.PermissionError)
 	actor = (actor_email or "").strip().lower()
 	is_creator = _is_meeting_creator(meeting, actor)
 	is_co_host = any((row.user or "").strip().lower() == actor for row in meeting.co_hosts or [])
 	if not actor or not (is_creator or is_co_host):
 		frappe.throw(_("Only the meeting host or a co-host can delete this meeting"), frappe.PermissionError)
-	if not meeting.is_deleted:
-		meeting.is_deleted = 1
-		meeting.deleted_by = actor
-		meeting.deleted_on = now_datetime()
-		meeting.save(ignore_permissions=True)
+	if meeting.is_deleted:
+		return {"deleted": True, "name": meeting_id, "already_deleted": True}
+	meeting.is_deleted = 1
+	meeting.deleted_by = actor
+	meeting.deleted_on = now_datetime()
+	meeting.save(ignore_permissions=True)
 	return {"deleted": True, "name": meeting_id}
 
 
@@ -296,6 +345,9 @@ def invite_meeting_user(
 	actor_email: str,
 	actor_name: str = "",
 	expected_host_name: str | None = None,
+	invitation_type: str | None = None,
+	is_direct_call: bool | int | str | None = None,
+	call_type: str | None = None,
 ) -> dict:
 	results = invite_meeting_users(
 		meeting_id=meeting_id,
@@ -303,6 +355,9 @@ def invite_meeting_user(
 		actor_email=actor_email,
 		actor_name=actor_name,
 		expected_host_name=expected_host_name,
+		invitation_type=invitation_type,
+		is_direct_call=is_direct_call,
+		call_type=call_type,
 	)
 	if not results:
 		frappe.throw(_("Could not invite user"), frappe.ValidationError)
@@ -316,6 +371,9 @@ def invite_meeting_users(
 	actor_email: str,
 	actor_name: str = "",
 	expected_host_name: str | None = None,
+	invitation_type: str | None = None,
+	is_direct_call: bool | int | str | None = None,
+	call_type: str | None = None,
 ) -> list[dict]:
 	meeting = _get_mtp_managed_meeting(meeting_id, expected_host_name, actor_email)
 	if isinstance(invitee_emails, str):
@@ -329,11 +387,27 @@ def invite_meeting_users(
 
 	now = now_datetime()
 	host_email = (meeting.created_by_email or "").strip().lower()
+	direct_call = (
+		_parse_bool_flag(is_direct_call)
+		or (invitation_type or "").strip() == "DirectCall"
+		or _is_meeting_direct_call(meeting)
+	)
+	resolved_invitation_type = "DirectCall" if direct_call else "Participant"
+	resolved_call_type = _resolve_call_type(
+		meeting.meeting_title,
+		call_type or getattr(meeting, "call_type", None),
+		direct_call,
+	)
+	if direct_call and _has_direct_call_columns():
+		if not getattr(meeting, "is_direct_call", 0):
+			meeting.is_direct_call = 1
+		if resolved_call_type and not getattr(meeting, "call_type", None):
+			meeting.call_type = resolved_call_type
 
 	for row in meeting.invitations or []:
-		if row.status == "Invited" and _invitation_expired(row, now):
+		if row.status == "Invited" and _invitation_expired(row, now, default_is_direct_call=direct_call):
 			row.status = "Expired"
-			row.responded_on = _invitation_expiration(row)
+			row.responded_on = _invitation_expiration(row, default_is_direct_call=direct_call)
 
 	pending_emails = {
 		(row.invitee_email or "").strip().lower()
@@ -355,6 +429,7 @@ def invite_meeting_users(
 		invitation_id = secrets.token_urlsafe(18)
 		invitation = meeting.append("invitations", {
 			"invitation_id": invitation_id,
+			"invitation_type": resolved_invitation_type,
 			"invitee_email": clean_email,
 			"invitee_name": clean_email,
 			"invited_by": actor_email.strip().lower(),
@@ -378,16 +453,21 @@ def invite_meeting_users(
 				invitee_name=invitation.invitee_name or clean_email,
 				invited_by=invitation.invited_by,
 				invited_by_name=invitation.invited_by_name,
+				invitation_type=resolved_invitation_type,
 				title=meeting.meeting_title or "",
 			)
 			results.append({
 				"invitation_id": invitation.invitation_id,
+				"invitation_type": resolved_invitation_type,
 				"invitee_email": clean_email,
 				"invitee_name": invitation.invitee_name,
+				"invited_by": invitation.invited_by,
 				"invited_by_name": invitation.invited_by_name,
 				"invited_on": invitation.invited_on,
 				"meeting_id": meeting.name,
 				"meeting_title": meeting.meeting_title,
+				"is_direct_call": bool(direct_call),
+				"call_type": resolved_call_type,
 				"status": invitation.status,
 			})
 
@@ -435,46 +515,76 @@ def get_my_meeting_invitations(
 	if not invitee_email:
 		return []
 	host_name = (expected_host_name or frappe.local.site).strip().lower().rstrip(".")
-	meeting_ids = frappe.get_all(
-		"Sae Meeting", filters={"host_name": host_name, "is_deleted": 0}, pluck="name"
+	meeting_fields = ["name", "meeting_title"]
+	if _has_direct_call_columns():
+		meeting_fields.extend(["is_direct_call", "call_type"])
+	meetings = frappe.get_all(
+		"Sae Meeting",
+		filters={"host_name": host_name, "is_deleted": 0},
+		fields=meeting_fields,
 	)
-	if not meeting_ids:
+	if not meetings:
 		return []
+	meeting_map = {m.name: m for m in meetings}
 	rows = frappe.get_all(
 		"Sae Meeting Invitation",
 		filters={
 			"invitee_email": invitee_email,
 			"status": "Invited",
 			"parenttype": "Sae Meeting",
-			"parent": ["in", meeting_ids],
+			"parent": ["in", list(meeting_map)],
 		},
-		fields=["name", "invitation_id", "invitee_email", "invitee_name", "invited_by_name", "invited_on", "parent"],
+		fields=[
+			"name",
+			"invitation_id",
+			"invitation_type",
+			"invitee_email",
+			"invitee_name",
+			"invited_by",
+			"invited_by_name",
+			"invited_on",
+			"parent",
+		],
 		order_by="creation desc",
 		limit=500,
 	)
 	now = now_datetime()
 	active_rows = []
 	for row in rows:
-		if _invitation_expired(row, now):
+		meeting_info = meeting_map.get(row.parent) or {}
+		is_direct = (
+			(getattr(row, "invitation_type", None) or "").strip() == "DirectCall"
+			or bool(meeting_info.get("is_direct_call"))
+			or _is_direct_call_title(meeting_info.get("meeting_title"))
+		)
+		if _invitation_expired(row, now, default_is_direct_call=is_direct):
 			frappe.db.set_value(
 				"Sae Meeting Invitation",
 				row.name,
-				{"status": "Expired", "responded_on": _invitation_expiration(row)},
+				{"status": "Expired", "responded_on": _invitation_expiration(row, default_is_direct_call=is_direct)},
 				update_modified=False,
 			)
 		else:
-			active_rows.append(row)
+			active_rows.append((row, meeting_info, is_direct))
 	return [
 		{
 			"invitation_id": row.invitation_id,
+			"invitation_type": "DirectCall" if is_direct else (row.invitation_type or "Participant"),
 			"invitee_email": row.invitee_email,
 			"invitee_name": row.invitee_name,
+			"invited_by": row.invited_by or "",
 			"invited_by_name": row.invited_by_name,
 			"invited_on": row.invited_on,
 			"meeting_id": row.parent,
-			"meeting_title": frappe.db.get_value("Sae Meeting", row.parent, "meeting_title"),
+			"meeting_title": meeting_info.get("meeting_title"),
+			"is_direct_call": is_direct,
+			"call_type": _resolve_call_type(
+				meeting_info.get("meeting_title"),
+				meeting_info.get("call_type"),
+				is_direct,
+			),
 		}
-		for row in active_rows
+		for row, meeting_info, is_direct in active_rows
 	]
 
 
@@ -562,13 +672,17 @@ def get_user_meetings(
 	if not meeting_ids:
 		return []
 
+	meeting_filters = {
+		"name": ["in", list(meeting_ids)],
+		"host_name": host_name,
+		"is_deleted": 0,
+	}
+	if _has_direct_call_columns():
+		meeting_filters["is_direct_call"] = 0
+
 	meetings = frappe.get_all(
 		"Sae Meeting",
-		filters={
-			"name": ["in", list(meeting_ids)],
-			"host_name": host_name,
-			"is_deleted": 0,
-		},
+		filters=meeting_filters,
 		fields=[
 			"name",
 			"meeting_title",
@@ -587,6 +701,7 @@ def get_user_meetings(
 		limit_start=start,
 		limit_page_length=limit,
 	)
+	meetings = [meeting for meeting in meetings if not _is_direct_call_title(meeting.meeting_title)]
 	meeting_by_id = {meeting.name: meeting for meeting in meetings}
 	started_ids = {
 		row.meeting
@@ -701,15 +816,50 @@ def respond_meeting_invitation(
 ) -> dict:
 	if response not in {"Accepted", "Declined"}:
 		frappe.throw(_("Invalid invitation response"), frappe.ValidationError)
+	if not meeting_id or not frappe.db.exists("Sae Meeting", meeting_id):
+		return {
+			"meeting_id": meeting_id,
+			"invitation_id": invitation_id,
+			"status": "Ended",
+			"ended": True,
+			"already_responded": True,
+		}
 	meeting: SaeMeeting = frappe.get_doc("Sae Meeting", meeting_id)
-	if (meeting.host_name or "").strip().lower().rstrip(".") != (
-		(expected_host_name or "").strip().lower().rstrip(".")
-	):
+	expected_host = (expected_host_name or frappe.local.site).strip().lower().rstrip(".")
+	if (meeting.host_name or "").strip().lower().rstrip(".") != expected_host:
 		frappe.throw(_("Meeting does not belong to this site"), frappe.PermissionError)
-	if meeting.is_deleted:
-		frappe.throw(_("Meeting is no longer available"), frappe.PermissionError)
 	email = (invitee_email or "").strip().lower()
 	invitation = next((row for row in meeting.invitations or [] if row.invitation_id == invitation_id), None)
+	is_direct_call = _is_meeting_direct_call(meeting) or (
+		(getattr(invitation, "invitation_type", None) or "").strip() == "DirectCall"
+	)
+	inv_type = "DirectCall" if is_direct_call else (getattr(invitation, "invitation_type", None) or "Participant")
+	resolved_call_type = _resolve_call_type(
+		meeting.meeting_title, getattr(meeting, "call_type", None), is_direct_call
+	)
+	inv_state = "co_hosts" if inv_type == "CoHost" else "invented"
+
+	if meeting.is_deleted:
+		if invitation and invitation.invitee_email != email:
+			frappe.throw(_("Invitation not found for this user"), frappe.PermissionError)
+		ended_status = (
+			"Cancelled"
+			if is_direct_call
+			else (invitation.status if invitation and invitation.status != "Invited" else "Ended")
+		)
+		return {
+			"meeting_id": meeting_id,
+			"invitation_id": invitation_id,
+			"status": ended_status,
+			"ended": True,
+			"is_deleted": True,
+			"already_responded": True,
+			"invited_by": (invitation.invited_by if invitation else None) or meeting.created_by_email or "",
+			"invitation_type": inv_type,
+			"is_direct_call": is_direct_call,
+			"call_type": resolved_call_type,
+		}
+
 	if not invitation or invitation.invitee_email != email:
 		frappe.throw(_("Invitation not found for this user"), frappe.PermissionError)
 	if invitation.status != "Invited":
@@ -719,39 +869,52 @@ def respond_meeting_invitation(
 			"status": invitation.status,
 			"invited_by": invitation.invited_by,
 			"already_responded": True,
+			"invitation_type": inv_type,
+			"is_direct_call": is_direct_call,
+			"call_type": resolved_call_type,
 		}
-	if _invitation_expired(invitation, now_datetime()):
+	if _invitation_expired(invitation, now_datetime(), default_is_direct_call=is_direct_call):
 		invitation.status = "Expired"
-		invitation.responded_on = _invitation_expiration(invitation)
+		invitation.responded_on = _invitation_expiration(
+			invitation, default_is_direct_call=is_direct_call
+		)
 		meeting.save(ignore_permissions=True)
 
 		_schedule_mtp_invitation_event(
-                host_name=meeting.host_name,
-                meeting_id=meeting.name,
-                event_type="meeting_invitation_response",
-                invitation_id=invitation_id,
-                invitee_email=email,
-                invited_by=invitation.invited_by,
-                invitation_status="Expired",
-        )
+			host_name=meeting.host_name,
+			meeting_id=meeting.name,
+			event_type="meeting_invitation_response",
+			invitation_id=invitation_id,
+			invitee_email=email,
+			invited_by=invitation.invited_by,
+			invitation_type=inv_type,
+			invitation_state=inv_state,
+			invitation_status="Expired",
+		)
 		return {
 			"meeting_id": meeting_id,
 			"invitation_id": invitation_id,
 			"status": "Expired",
+			"ended": True,
 			"invited_by": invitation.invited_by,
+			"invitation_type": inv_type,
+			"is_direct_call": is_direct_call,
+			"call_type": resolved_call_type,
 		}
 	invitation.status = response
 	invitation.responded_on = frappe.utils.now_datetime()
 	meeting.save(ignore_permissions=True)
 
 	_schedule_mtp_invitation_event(
-        host_name=meeting.host_name,
-        meeting_id=meeting.name,
-        event_type="meeting_invitation_response",
-        invitation_id=invitation_id,
-        invitee_email=email,
-        invited_by=invitation.invited_by,
-        invitation_status=response,
+		host_name=meeting.host_name,
+		meeting_id=meeting.name,
+		event_type="meeting_invitation_response",
+		invitation_id=invitation_id,
+		invitee_email=email,
+		invited_by=invitation.invited_by,
+		invitation_type=inv_type,
+		invitation_state=inv_state,
+		invitation_status=response,
 	)
 
 	return {
@@ -759,6 +922,9 @@ def respond_meeting_invitation(
 		"invitation_id": invitation_id,
 		"status": response,
 		"invited_by": invitation.invited_by,
+		"invitation_type": inv_type,
+		"is_direct_call": is_direct_call,
+		"call_type": resolved_call_type,
 	}
 
 
@@ -770,13 +936,18 @@ def _has_accepted_invitation(meeting: "SaeMeeting", invitee_email: str) -> bool:
 	)
 
 
-def _invitation_expired(invitation, now=None) -> bool:
+def _invitation_expired(invitation, now=None, default_is_direct_call: bool = False) -> bool:
 	if not invitation.invited_on:
 		return False
-	return (now or now_datetime()) >= _invitation_expiration(invitation)
+	return (now or now_datetime()) >= _invitation_expiration(
+		invitation, default_is_direct_call=default_is_direct_call
+	)
 
 
-def _invitation_expiration(invitation):
+def _invitation_expiration(invitation, default_is_direct_call: bool = False):
+	inv_type = (getattr(invitation, "invitation_type", None) or "").strip()
+	if inv_type == "DirectCall" or default_is_direct_call:
+		return get_datetime(invitation.invited_on) + timedelta(seconds=35)
 	return get_datetime(invitation.invited_on) + timedelta(minutes=5)
 
 
@@ -1997,12 +2168,19 @@ def check_meeting_access(meeting_id: str) -> dict:
 		settings = frappe.get_cached_doc("Sae Settings")
 		allow_guest = bool(settings.allow_guest and meeting.allow_guest)
 
+		is_direct = _is_meeting_direct_call(meeting)
 		return {
 			"exists": True,
 			"title": meeting.meeting_title or meeting.name,
 			"allow_guest": allow_guest,
 			"meeting_type": meeting.meeting_type,
 			"host_only_chat": bool(meeting.host_only_chat),
+			"is_direct_call": is_direct,
+			"call_type": _resolve_call_type(
+				meeting.meeting_title,
+				getattr(meeting, "call_type", None),
+				is_direct,
+			),
 		}
 	except frappe.DoesNotExistError:
 		frappe.throw(_("Meeting not found"), frappe.DoesNotExistError)

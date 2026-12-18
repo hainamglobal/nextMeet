@@ -4,7 +4,7 @@
 		<div v-if="isCheckingMeeting" class="flex-1 flex items-center justify-center bg-gray-50">
 			<div class="flex items-center justify-center text-gray-800 space-x-4">
 				<Spinner class="h-10 text-blue-600" />
-				<p class="text-base font-medium">Đang kiểm tra cuộc họp...</p>
+				<p class="text-base font-medium">{{ isDirectCall ? "Đang kiểm tra cuộc gọi..." : "Đang kiểm tra cuộc họp..." }}</p>
 			</div>
 		</div>
 
@@ -22,10 +22,10 @@
 						<lucide-alert-circle class="w-8 h-8 text-red-600" />
 					</div>
 					<h2 class="text-2xl font-semibold text-gray-900">
-						Cuộc họp không tồn tại
+						{{ isDirectCall ? "Cuộc gọi không tồn tại hoặc đã kết thúc" : "Cuộc họp không tồn tại" }}
 					</h2>
 					<p class="text-gray-600 text-sm">
-						{{ meetingErrorMessage || "Đường dẫn cuộc họp không đúng hoặc phòng họp đã bị xóa / kết thúc." }}
+						{{ meetingErrorMessage || (isDirectCall ? "Cuộc gọi đã kết thúc hoặc đã bị hủy." : "Đường dẫn cuộc họp không đúng hoặc phòng họp đã bị xóa / kết thúc.") }}
 					</p>
 					<div class="pt-2">
 						<Button
@@ -45,7 +45,7 @@
 		<div v-else-if="isConnecting" class="flex-1 flex items-center justify-center">
 			<div class="flex items-center justify-center text-white space-x-4">
 				<Spinner class="h-12" />
-				<p class="text-lg">Đang tham gia cuộc họp...</p>
+				<p class="text-lg">{{ isDirectCall ? "Đang tham gia cuộc gọi..." : "Đang tham gia cuộc họp..." }}</p>
 			</div>
 		</div>
 
@@ -640,6 +640,8 @@ const isRejected = computed(() => lobbyStore.isJoinRequestRejected || false);
 const isCheckingMeeting = ref(true);
 const meetingNotFound = ref(false);
 const meetingErrorMessage = ref("");
+const isDirectCall = ref(false);
+provide("isDirectCall", isDirectCall);
 
 async function validateMeeting() {
 	isCheckingMeeting.value = true;
@@ -665,10 +667,13 @@ async function validateMeeting() {
 
 		if (!accessData || !(accessData as any).exists) {
 			meetingNotFound.value = true;
-			meetingErrorMessage.value = "Cuộc họp không tồn tại hoặc đã kết thúc.";
+			meetingErrorMessage.value = isDirectCall.value
+				? "Cuộc gọi không tồn tại hoặc đã kết thúc."
+				: "Cuộc họp không tồn tại hoặc đã kết thúc.";
 			return false;
 		}
 
+		isDirectCall.value = Boolean((accessData as any).is_direct_call);
 		if ((accessData as any).host_only_chat !== undefined) {
 			chatStore.hostOnlyChat = !!(accessData as any).host_only_chat;
 		}

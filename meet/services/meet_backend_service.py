@@ -23,6 +23,9 @@ ALLOWED_METHODS = {
 	"meet.api.meeting.check_meeting_access",
 	"meet.api.meeting.can_invite_meeting_users",
 	"meet.api.meeting.invite_meeting_user",
+	"meet.api.meeting.invite_meeting_users",
+	"meet.api.meeting.invite_meeting_co_host",
+	"meet.api.meeting.revoke_meeting_invitation",
 	"meet.api.meeting.add_meeting_co_host",
 	"meet.api.meeting.remove_meeting_co_host",
 	"meet.api.meeting.delete_mtp_meeting",
@@ -30,6 +33,7 @@ ALLOWED_METHODS = {
 	"meet.api.meeting.get_user_meetings",
 	"meet.api.meeting.get_user_meeting",
 	"meet.api.meeting.respond_meeting_invitation",
+	"meet.api.meeting.respond_meeting_co_host_invitation",
 	"meet.api.integration.record_user_domain",
 }
 
@@ -60,10 +64,14 @@ def request(method_name, params):
 		"meet.api.meeting.remove_meeting_co_host",
 		"meet.api.meeting.delete_mtp_meeting",
 		"meet.api.meeting.invite_meeting_user",
+		"meet.api.meeting.invite_meeting_users",
+		"meet.api.meeting.invite_meeting_co_host",
+		"meet.api.meeting.revoke_meeting_invitation",
 		"meet.api.meeting.get_my_meeting_invitations",
 		"meet.api.meeting.get_user_meetings",
 		"meet.api.meeting.get_user_meeting",
 		"meet.api.meeting.respond_meeting_invitation",
+		"meet.api.meeting.respond_meeting_co_host_invitation",
 	}:
 		params["expected_host_name"] = site_host_name
 	client = MeetBackendClient(get_backend_settings())

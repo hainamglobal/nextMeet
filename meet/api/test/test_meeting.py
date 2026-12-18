@@ -580,6 +580,69 @@ class IntegrationTestMeetingApi(IntegrationTestCase):
 		self.assertEqual(decoded_a["meeting_id"], decoded_b["meeting_id"])
 		self.assertNotEqual(decoded_a["site"], decoded_b["site"])
 
+	def test_direct_call_invitations_are_separated_and_ended_responses_do_not_throw(self):
+		frappe.set_user(self.host_email)
+		call_id = create(
+			meeting_title="Cuộc gọi video",
+			meeting_type="open",
+			allow_guest=True,
+			host_name=frappe.local.site,
+			created_by_name="Meeting Host",
+			created_by_email=self.host_email,
+			is_direct_call=1,
+			call_type="video",
+		)
+		self.assertNotIn(call_id, [m["name"] for m in get_user_meetings(self.host_email, frappe.local.site)])
+
+		invite = invite_meeting_user(
+			call_id,
+			self.member_email,
+			actor_email=self.host_email,
+			actor_name="Meeting Host",
+			expected_host_name=frappe.local.site,
+			invitation_type="DirectCall",
+			is_direct_call=1,
+			call_type="video",
+		)
+		self.assertEqual(invite["invitation_type"], "DirectCall")
+		self.assertTrue(invite["is_direct_call"])
+		self.assertEqual(invite["call_type"], "video")
+
+		pending = get_my_meeting_invitations(self.member_email, frappe.local.site)
+		matched = next((row for row in pending if row["invitation_id"] == invite["invitation_id"]), None)
+		self.assertIsNotNone(matched)
+		self.assertEqual(matched["invitation_type"], "DirectCall")
+		self.assertTrue(matched["is_direct_call"])
+		self.assertEqual(matched["call_type"], "video")
+
+		delete_mtp_meeting(call_id, actor_email=self.host_email, expected_host_name=frappe.local.site)
+		idempotent_delete = delete_mtp_meeting(
+			call_id, actor_email=self.host_email, expected_host_name=frappe.local.site
+		)
+		self.assertTrue(idempotent_delete["deleted"])
+		self.assertTrue(idempotent_delete["already_deleted"])
+
+		frappe.set_user(self.member_email)
+		decline_after_cancel = respond_meeting_invitation(
+			call_id,
+			invite["invitation_id"],
+			"Declined",
+			invitee_email=self.member_email,
+			expected_host_name=frappe.local.site,
+		)
+		self.assertEqual(decline_after_cancel["status"], "Cancelled")
+		self.assertTrue(decline_after_cancel["ended"])
+
+		accept_after_cancel = respond_meeting_invitation(
+			call_id,
+			invite["invitation_id"],
+			"Accepted",
+			invitee_email=self.member_email,
+			expected_host_name=frappe.local.site,
+		)
+		self.assertEqual(accept_after_cancel["status"], "Cancelled")
+		self.assertTrue(accept_after_cancel["ended"])
+
 	def _ensure_user(self, email: str, first_name: str):
 		if frappe.db.exists("User", email):
 			return frappe.get_doc("User", email)

@@ -32,6 +32,8 @@ class SaeMeeting(Document):
 		created_by_email: DF.Data
 		host_name: DF.Data
 		allow_guest: DF.Check
+		is_direct_call: DF.Check
+		call_type: DF.Literal["", "audio", "video"]
 		is_deleted: DF.Check
 		invitations: DF.Table[SaeMeetingInvitation]
 		deleted_by: DF.Data
