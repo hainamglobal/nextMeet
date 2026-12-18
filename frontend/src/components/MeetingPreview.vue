@@ -114,7 +114,7 @@
 									<template #prefix>
 										<lucide-video class="w-5 h-5" />
 									</template>
-									Tham gia cuộc họp
+									{{ isDirectCall ? "Tham gia cuộc gọi" : "Tham gia cuộc họp" }}
 								</Button>
 							</form>
 						</div>
@@ -202,6 +202,7 @@ const joinGuestAPI = createResource({
 });
 
 const meetingTitle = inject("meetingTitle");
+const isDirectCall = inject("isDirectCall", ref(false));
 
 const isGuest = computed(
 	() =>
@@ -258,7 +259,8 @@ const handleJoin = async () => {
 		} catch (error) {
 			console.error("Failed to join as guest:", error);
 			const errorMessage =
-				getErrorMessage(error) || "Không thể tham gia cuộc họp.";
+				getErrorMessage(error) ||
+				(isDirectCall.value ? "Không thể tham gia cuộc gọi." : "Không thể tham gia cuộc họp.");
 			toast.error(errorMessage);
 		}
 	} else {

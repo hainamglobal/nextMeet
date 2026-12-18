@@ -13,6 +13,8 @@
   "meeting_type",
   "allow_guest",
   "host_only_chat",
+  "is_direct_call",
+  "call_type",
   "active_meeting_started_at",
   "last_meeting_started_at",
   "last_meeting_ended_at",
@@ -79,6 +81,22 @@
     "fieldname":"host_only_chat",
     "fieldtype":"Check",
     "label": "Host Only Chat"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_direct_call",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Is Direct Call",
+   "read_only": 1
+  },
+  {
+   "fieldname": "call_type",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "label": "Call Type",
+   "options": "\naudio\nvideo",
+   "read_only": 1
   },
   {
    "fieldname": "active_meeting_started_at",
