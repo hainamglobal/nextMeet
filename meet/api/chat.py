@@ -10,7 +10,7 @@ from meet.utils.user import get_guest_session
 
 def _get_chat_actor(meeting_id, guest_id=None):
 	meeting = frappe.get_doc("Sae Meeting", meeting_id)
-	if frappe.session.user == "Guest":
+	if frappe.session.user == "Guest" or guest_id:
 		guest_session = get_guest_session(guest_id) if guest_id else None
 		if not guest_session or guest_session.get("meeting_id") != meeting_id:
 			frappe.throw(_("Guest session is invalid or expired"), frappe.AuthenticationError)
