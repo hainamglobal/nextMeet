@@ -1878,8 +1878,8 @@ def join_meeting_as_guest(
 	if guest_id:
 		session_data = get_guest_session(guest_id)
 		if session_data and session_data.get("meeting_id") == meeting_id:
-			# Reuse existing guest_id
-			guest_name_clean = session_data.get("guest_name", guest_name.strip())
+			# Reuse existing guest_id, prioritizing the name entered before joining
+			guest_name_clean = guest_name.strip() or session_data.get("guest_name", "")
 		else:
 			# Invalid or expired, generate new
 			guest_id = None
