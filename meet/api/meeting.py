@@ -141,7 +141,7 @@ def _is_meeting_direct_call(meeting) -> bool:
 
 
 @frappe.whitelist()
-@rate_limit(limit=10, seconds=60 * 60)
+@rate_limit(limit=100, seconds=60 * 60)
 def create(
 	meeting_title: str | None = None,
 	meeting_type: str = "open",
@@ -1911,6 +1911,13 @@ def join_meeting_as_guest(
 				guest_name_clean = entry.user_name.strip()
 
 	creator_email = (meeting.created_by_email or "").strip().lower()
+	session_email = (session_data.get("user_email") or "").strip().lower() if session_data else ""
+	if session_data and (session_email or domain_email) and session_email != (domain_email or ""):
+		# Do not inherit a previous account's guest_id / host privilege / approval on the same device
+		guest_id = f"guest_{secrets.token_urlsafe(16)}"
+		session_data = None
+		guest_name_clean = guest_name.strip()
+
 	is_creator = bool(
 		domain_email
 		and creator_email
@@ -1918,7 +1925,6 @@ def join_meeting_as_guest(
 	)
 	if not is_creator and session_data and (session_data.get("is_creator") or session_data.get("is_host")):
 		is_creator = True
-	is_invited = bool(domain_email and _has_accepted_invitation(meeting, domain_email))
 
 	# Store / update guest session
 	session_payload = {
@@ -1934,8 +1940,8 @@ def join_meeting_as_guest(
 	set_guest_session(guest_id, session_payload, ttl=24 * 3600)
 
 	if meeting.meeting_type == "restricted":
-		if meeting.is_user_approved(guest_id) or is_creator or is_invited:
-			if (is_creator or is_invited) and guest_id not in meeting.get_members():
+		if meeting.is_user_approved(guest_id) or is_creator:
+			if is_creator and guest_id not in meeting.get_members():
 				meeting.add_guest_to_members(guest_id)
 			from meet.api.integration import record_meeting_guest
 

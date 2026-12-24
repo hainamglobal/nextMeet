@@ -480,8 +480,9 @@ class SaeMeeting(Document):
 				if creator_email and guest_email == creator_email:
 					return True
 
-			# 4. Check User Domain entries for this meeting if linked
-			if creator_email:
+			# 4. Check User Domain entries for this meeting only when guest email is unavailable
+			guest_email = (session_data.get("user_email") or "").strip().lower() if session_data else ""
+			if creator_email and not guest_email:
 				user_domain_creators = frappe.get_all(
 					"User Domain",
 					filters={"meeting": self.name, "user_email": creator_email},
