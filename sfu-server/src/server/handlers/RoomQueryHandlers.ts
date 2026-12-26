@@ -2,7 +2,7 @@ import type { Socket } from 'socket.io';
 import type { ParticipantInfo, PreviewParticipantInfo } from '../../types';
 import { loggers } from '../../utils/logger';
 import type { HandlerDeps } from './Handler';
-import { checkSocketRateLimits, getRoomId } from './utils';
+import { /* checkSocketRateLimits, */ getRoomId } from './utils';
 
 export function registerRoomQueryHandlers(deps: HandlerDeps) {
 	return (socket: Socket) => {
@@ -77,21 +77,22 @@ export function registerRoomQueryHandlers(deps: HandlerDeps) {
 			try {
 				deps.authManager.ensurePresenceAccess(socket);
 
-				if (
-					!checkSocketRateLimits(
-						socket,
-						deps.rateLimiter,
-						socket.scope === 'presence-preview' ? 180 : 10,
-						socket.scope === 'presence-preview' ? 180 : 10,
-						60 * 1000,
-					)
-				) {
-					callback({
-						success: false,
-						error: 'Too many requests. Please try again later.',
-					});
-					return;
-				}
+				// Tạm vô hiệu hóa rate limit cho get_room_participants
+				// if (
+				// 	!checkSocketRateLimits(
+				// 		socket,
+				// 		deps.rateLimiter,
+				// 		socket.scope === 'presence-preview' ? 180 : 10,
+				// 		socket.scope === 'presence-preview' ? 180 : 10,
+				// 		60 * 1000,
+				// 	)
+				// ) {
+				// 	callback({
+				// 		success: false,
+				// 		error: 'Too many requests. Please try again later.',
+				// 	});
+				// 	return;
+				// }
 
 				const roomId = getRoomId(socket);
 				loggers.socketHandler.debug(
