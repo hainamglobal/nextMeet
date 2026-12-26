@@ -13,7 +13,6 @@ import frappe
 import jwt
 import requests
 from frappe import _
-from frappe.rate_limiter import rate_limit
 from frappe.utils import get_datetime, now_datetime
 
 from meet.utils.sfu_config import (
@@ -141,7 +140,6 @@ def _is_meeting_direct_call(meeting) -> bool:
 
 
 @frappe.whitelist()
-@rate_limit(limit=100, seconds=60 * 60)
 def create(
 	meeting_title: str | None = None,
 	meeting_type: str = "open",
@@ -1645,7 +1643,6 @@ def get_sfu_presence_preview_token(
 
 
 @frappe.whitelist()
-@rate_limit(limit=120, seconds=60)
 def get_presence_counts(meeting_ids, expected_host_name: str | None = None) -> dict:
 	"""Return live SFU participant counts for meetings owned by one MTP site."""
 	if frappe.session.user == "Guest":
@@ -1848,7 +1845,6 @@ def _relay_presence_callback(callback_url, payload, signature):
 
 
 @frappe.whitelist(allow_guest=True)
-@rate_limit(limit=300, seconds=10 * 60)
 def join_meeting_as_guest(
 	meeting_id: str,
 	guest_name: str,
@@ -2015,7 +2011,6 @@ def join_meeting_as_guest(
 
 
 @frappe.whitelist(allow_guest=True)
-@rate_limit(limit=120, seconds=60)
 def get_approved_guest_connection_details(meeting_id: str, guest_id: str) -> dict:
 	"""
 	Get SFU connection details for an approved guest.
@@ -2117,7 +2112,6 @@ def get_guest_sfu_connection_details(meeting_id: str, guest_token: str) -> dict:
 
 
 @frappe.whitelist(allow_guest=True)
-@rate_limit(limit=120, seconds=60) 
 def validate_guest_session(guest_id: str) -> dict:
 	"""
 	Validate that a guest session exists and is active.
